@@ -84,17 +84,23 @@ a:hover {
   max-width: 600px; /* モバイル向けに横幅を制限 */
   margin: 0 auto;
   padding: 1rem;
+  /* 下部タブの高さ分の余白 */
+  padding-bottom: calc(84px + env(safe-area-inset-bottom));
 }
 
 /* ヘッダー */
 .app-header {
-  text-align: center;
-  padding: 1.5rem 0;
-  margin-bottom: 1rem;
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+  padding: 0.25rem 0 0.5rem;
+  margin-bottom: 0.75rem;
 }
 
 .app-title {
-  font-size: 1.75rem;
+  font-size: 1.2rem;
   background: linear-gradient(135deg, var(--color-text-main) 30%, var(--color-secondary));
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -102,9 +108,8 @@ a:hover {
 }
 
 .app-subtitle {
-  font-size: 0.875rem;
+  font-size: 0.72rem;
   color: var(--color-text-muted);
-  margin-top: 0.25rem;
 }
 
 /* グラスモーフィズムカード */
@@ -533,9 +538,15 @@ input:checked + .slider:before {
 /* ローディング・通知 */
 .toast {
   position: fixed;
-  bottom: 20px;
+  /* 下部タブの上に表示する */
+  bottom: calc(80px + env(safe-area-inset-bottom));
   left: 50%;
-  transform: translateX(-50%) translateY(100px);
+  transform: translateX(-50%) translateY(20px);
+  opacity: 0;
+  max-width: calc(100vw - 2rem);
+  width: max-content;
+  text-align: center;
+  line-height: 1.4;
   background: rgba(13, 20, 38, 0.9);
   border: 1px solid var(--color-primary);
   box-shadow: 0 4px 20px rgba(0, 0, 0, 0.5);
@@ -543,8 +554,8 @@ input:checked + .slider:before {
   padding: 12px 24px;
   border-radius: 50px;
   z-index: 1000;
-  transition: transform 0.3s cubic-bezier(0.175, 0.885, 0.32, 1.275);
-  font-size: 0.9rem;
+  transition: transform 0.25s ease-out, opacity 0.25s ease-out;
+  font-size: 0.85rem;
   font-weight: 500;
   pointer-events: none;
   display: flex;
@@ -554,6 +565,7 @@ input:checked + .slider:before {
 
 .toast.show {
   transform: translateX(-50%) translateY(0);
+  opacity: 1;
 }
 
 .spinner {
@@ -752,3 +764,245 @@ input:checked + .slider:before {
   background: rgba(255, 255, 255, 0.07) !important;
 }
 
+
+/* ─── 予約入力シート（画面下からせり上がる） ─── */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+  z-index: 1100;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  animation: modalFadeIn 0.2s ease-out;
+}
+
+.sheet {
+  width: 100%;
+  max-width: 600px;
+  max-height: 92vh;
+  max-height: 92dvh;
+  display: flex;
+  flex-direction: column;
+  background: #121a30;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-bottom: none;
+  border-radius: 1.25rem 1.25rem 0 0;
+  box-shadow: 0 -10px 30px rgba(0, 0, 0, 0.5);
+  animation: sheetUp 0.25s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+@keyframes sheetUp {
+  from { transform: translateY(40px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.sheet-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  padding: 1rem 1.25rem 0.75rem;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.sheet-close {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-color);
+  color: var(--color-text-main);
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  font-size: 1rem;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.sheet-body {
+  overflow-y: auto;
+  padding: 1rem 1.25rem;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sheet-details {
+  border: 1px solid var(--border-color);
+  border-radius: 0.75rem;
+  padding: 0.75rem 1rem;
+  background: rgba(255, 255, 255, 0.02);
+}
+
+.sheet-details summary {
+  cursor: pointer;
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+.sheet-footer {
+  padding: 0.75rem 1.25rem calc(0.75rem + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border-color);
+  background: #121a30;
+}
+
+.fee-preview {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.5rem;
+  font-size: 0.8rem;
+  color: var(--color-text-muted);
+  margin-bottom: 0.6rem;
+}
+
+.fee-preview strong {
+  font-size: 1.1rem;
+  color: var(--color-secondary);
+  white-space: nowrap;
+}
+
+/* ─── レポートの月合計 ─── */
+.report-summary {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 0.5rem;
+  margin-bottom: 1.25rem;
+  text-align: center;
+}
+
+.report-summary > div {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border-color);
+  border-radius: 0.75rem;
+  padding: 0.6rem 0.25rem;
+}
+
+.report-summary-label {
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+}
+
+.report-summary-value {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--color-secondary);
+  margin-top: 0.15rem;
+}
+
+.report-summary-sub {
+  font-size: 0.7rem;
+  color: var(--color-text-muted);
+  margin-top: 0.1rem;
+}
+
+/* ─── 下部タブ ─── */
+.bottom-nav {
+  position: fixed;
+  left: 50%;
+  bottom: 0;
+  transform: translateX(-50%);
+  width: 100%;
+  max-width: 600px;
+  display: flex;
+  background: rgba(12, 17, 32, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+  padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
+  z-index: 900;
+}
+
+.bottom-nav-btn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  background: transparent;
+  border: none;
+  color: var(--color-text-muted);
+  font-size: 0.7rem;
+  font-weight: 600;
+  padding: 6px 0;
+  border-radius: 0.75rem;
+  cursor: pointer;
+  min-height: 52px;
+}
+
+.bottom-nav-icon {
+  font-size: 1.25rem;
+  line-height: 1;
+  filter: grayscale(0.6);
+  opacity: 0.75;
+}
+
+.bottom-nav-btn.active {
+  color: #fff;
+  background: rgba(139, 92, 246, 0.22);
+}
+
+.bottom-nav-btn.active .bottom-nav-icon {
+  filter: none;
+  opacity: 1;
+}
+
+/* ─── カレンダーの凡例 ─── */
+.calendar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem 0.9rem;
+  margin-top: 0.75rem;
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+}
+
+.calendar-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.legend-dot.unsettled { background: var(--color-accent); }
+.legend-dot.settled { background: var(--color-success); }
+.legend-dot.counter { background: var(--color-secondary); }
+
+/* ─── 削除ボタン（押し間違いを防ぐため大きめ・離して配置） ─── */
+.btn-delete-sm {
+  background: transparent;
+  color: var(--color-accent);
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  border-radius: 0.6rem;
+  padding: 8px 14px;
+  min-height: 40px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-left: 0.75rem;
+}
+
+.danger-zone {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px dashed rgba(244, 63, 94, 0.25);
+  text-align: center;
+}
+
+.btn-delete-link {
+  background: transparent;
+  border: none;
+  color: var(--color-accent);
+  font-size: 0.85rem;
+  padding: 10px 16px;
+  min-height: 44px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}

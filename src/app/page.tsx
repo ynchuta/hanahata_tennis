@@ -1,7 +1,10 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Facility, Reservation, MonthlyReportRow, FeeType, SettlementStatus, LedgerRecord, LedgerCategory } from '@/types';
+import { summarizeMonth } from '@/lib/report';
+import { calculateFees } from '@/lib/calculator';
+import { formatDateJa, formatDateShort } from '@/lib/time';
 
 
 interface Reserver {
@@ -123,7 +126,7 @@ export default function Home() {
     twilightType: 'civil' as 'sunset' | 'civil' | 'nautical' | 'astronomical',
   });
 
-  const showToast = useCallback((message: string, duration = 3000, loading = false) => {
+  const showToast = useCallback((message: string, duration = 2200, loading = false) => {
     setToast({ message, show: true, loading });
     if (!loading && duration > 0) {
       setTimeout(() => setToast((prev) => ({ ...prev, show: false })), duration);
@@ -314,6 +317,17 @@ export default function Home() {
       });
     }
   }, [reportMonth, reservations, isLoggedIn, fetchReport]);
+
+  // レポートの月合計（画面表示用。集計結果から計算するだけでデータは変更しない）
+  const monthSummary = useMemo(() => summarizeMonth(report), [report]);
+
+  // 予約シートを開いている間は背面のスクロールを止める
+  useEffect(() => {
+    if (!isFormOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [isFormOpen]);
 
   // ログイン処理
   const handleLogin = async (e: React.FormEvent) => {
@@ -874,6 +888,46 @@ export default function Home() {
     });
   };
 
+  // 保護者をよく使う順に並べる（同数なら登録順）
+  const sortedReservers = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of reservations) {
+      if (r.status === 'cancelled') continue;
+      counts.set(r.reserverName, (counts.get(r.reserverName) ?? 0) + 1);
+    }
+    return reservers
+      .map((r, index) => ({ r, index, count: counts.get(r.name) ?? 0 }))
+      .sort((a, b) => b.count - a.count || a.index - b.index)
+      .map((x) => x.r);
+  }, [reservers, reservations]);
+
+  // 新規予約フォームを開く。施設は前回使ったもの、照明開始は施設の設定、保護者は前回またはよく使う人を初期値にする
+  const openNewReservationForm = () => {
+    setEditingReservationId(null);
+    setFormData((prev) => {
+      const facility = facilities.find((f) => f.name === prev.facilityName) ?? facilities[0];
+      const reserverName = reservers.some((r) => r.name === prev.reserverName)
+        ? prev.reserverName
+        : (sortedReservers[0]?.name ?? '');
+      const lightStartTime = facility?.defaultLightStartTime || '';
+      const courtStartTime = prev.courtStartTime || '18:00';
+      const courtEndTime = prev.courtEndTime || '20:00';
+      return {
+        facilityName: facility?.name ?? '',
+        reserverName,
+        courtStartTime,
+        courtEndTime,
+        lightStartTime,
+        lightHours: calculateLightHours(courtStartTime, courtEndTime, lightStartTime),
+        feeType: facility?.allowChildRate ? '子供' : '大人',
+        memo: '',
+        settlementStatus: '未返金',
+        status: 'active',
+      };
+    });
+    setIsFormOpen(true);
+  };
+
   const toggleAccordion = (key: string) => {
     setOpenAccordions((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -891,6 +945,16 @@ export default function Home() {
     const remaining = 42 - days.length;
     for (let i = 1; i <= remaining; i++) days.push(new Date(year, month + 1, i));
     return days;
+  };
+
+  const changeReportMonth = (offset: number) => {
+    const [y, m] = reportMonth.split('-').map(Number);
+    setReportMonth(toLocalDateStr(new Date(y, m - 1 + offset, 1)).slice(0, 7));
+  };
+
+  const formatMonthJa = (ym: string) => {
+    const [y, m] = ym.split('-').map(Number);
+    return `${y}年 ${m}月`;
   };
 
   const changeMonth = (offset: number) => {
@@ -959,6 +1023,15 @@ export default function Home() {
   };
   const currentDayReservations = getReservationsForDate(selectedDateStr);
   const selectedFacilityObj = facilities.find((f) => f.name === formData.facilityName);
+  const feePreview = selectedFacilityObj
+    ? calculateFees({
+        facility: selectedFacilityObj,
+        feeType: formData.feeType,
+        courtStartTime: formData.courtStartTime,
+        courtEndTime: formData.courtEndTime,
+        lightHours: Number(formData.lightHours) || 0,
+      })
+    : null;
 
   // 照明利用時間の選択肢（0〜6時間, 1時間刻み）
   const lightHoursOptions = Array.from({ length: 7 }, (_, i) => i);
@@ -1047,15 +1120,17 @@ export default function Home() {
   // ログイン後のメイン画面
   return (
     <main className="container">
-      <header className="app-header" style={{ position: 'relative' }}>
+      <header className="app-header" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'nowrap' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.6rem', minWidth: 0, flexWrap: 'wrap' }}>
+          <h1 className="app-title">Tennis Nighter</h1>
+          <p className="app-subtitle">テニス部ナイター費精算管理システム</p>
+        </div>
         <button
           className="btn btn-secondary"
           style={{
-            position: 'absolute',
-            top: '5px',
-            right: '0',
             width: 'auto',
-            padding: '4px 10px',
+            flexShrink: 0,
+            padding: '6px 12px',
             fontSize: '0.75rem',
             borderColor: 'rgba(255,255,255,0.15)',
             background: 'rgba(255,255,255,0.03)'
@@ -1064,25 +1139,8 @@ export default function Home() {
         >
           ログアウト
         </button>
-        <h1 className="app-title">Tennis Nighter</h1>
-        <p className="app-subtitle">テニス部ナイター費精算管理システム</p>
       </header>
 
-      {/* タブナビゲーション */}
-      <nav className="tab-container">
-        <button className={`tab-btn ${activeTab === 'calendar' ? 'active' : ''}`} onClick={() => setActiveTab('calendar')}>
-          カレンダー
-        </button>
-        <button className={`tab-btn ${activeTab === 'ledger' ? 'active' : ''}`} onClick={() => setActiveTab('ledger')}>
-          会計管理
-        </button>
-        <button className={`tab-btn ${activeTab === 'report' ? 'active' : ''}`} onClick={() => setActiveTab('report')}>
-          レポート
-        </button>
-        <button className={`tab-btn ${activeTab === 'settings' ? 'active' : ''}`} onClick={() => setActiveTab('settings')}>
-          設定
-        </button>
-      </nav>
 
       {/* ─── カレンダータブ ─── */}
       {activeTab === 'calendar' && (
@@ -1218,220 +1276,249 @@ export default function Home() {
                 })}
               </div>
             </div>
+
+            {/* 印の凡例 */}
+            <div className="calendar-legend" aria-label="印の意味">
+              <span><i className="legend-dot unsettled" />未返金</span>
+              <span><i className="legend-dot settled" />返金済</span>
+              <span><i className="legend-dot counter" />窓口精算</span>
+              <span style={{ opacity: 0.5, textDecoration: 'line-through' }}>取消</span>
+              {sunsetSettings.showOnCalendar && <span style={{ color: '#f59e0b' }}>🌅 日没</span>}
+            </div>
           </div>
 
           {/* 選択した日の予約一覧 ＆ 新規登録 */}
           <div className="card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ fontSize: '1.15rem' }}>{selectedDateStr} の予約</h3>
+              <h3 style={{ fontSize: '1.15rem' }}>{formatDateJa(selectedDateStr)} の予約</h3>
               <button
                 className="btn btn-primary"
                 style={{ width: 'auto', padding: '6px 14px', fontSize: '0.85rem' }}
-                onClick={() => {
-                  setEditingReservationId(null);
-                  setFormData({
-                    facilityName: facilities[0]?.name || '',
-                    reserverName: reservers[0]?.name || '',
-                    courtStartTime: '18:00',
-                    courtEndTime: '20:00',
-                    lightHours: 0,
-                    lightStartTime: '',
-                    feeType: facilities[0]?.allowChildRate ? '子供' : '大人',
-                    memo: '',
-                    settlementStatus: '未返金',
-                    status: 'active',
-                  });
-                  setIsFormOpen(true);
-                }}
+                onClick={openNewReservationForm}
               >
                 ＋ 予約を追加
               </button>
             </div>
 
-            {/* 予約入力フォーム（モーダル／インライン） */}
+            {/* 予約入力フォーム（画面下からせり上がるシート） */}
             {isFormOpen && (
-              <form onSubmit={handleSubmitReservation} style={{ marginBottom: '2rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '1.5rem' }}>
-                <h4 style={{ marginBottom: '1rem', fontSize: '1rem', color: 'var(--color-primary)' }}>
-                  {editingReservationId ? '予約内容を編集' : '新規予約を登録'}
-                </h4>
-
-                {/* 利用施設 */}
-                <div className="form-group">
-                  <label className="form-label">利用施設</label>
-                  <select
-                    className="form-select"
-                    required
-                    value={formData.facilityName}
-                    onChange={(e) => {
-                      const fac = facilities.find((f) => f.name === e.target.value);
-                      setFormData((prev) => {
-                        const calculatedHours = calculateLightHours(prev.courtStartTime, prev.courtEndTime, fac?.defaultLightStartTime || '');
-                        return {
-                          ...prev,
-                          facilityName: e.target.value,
-                          feeType: fac && !fac.allowChildRate ? '大人' : prev.feeType,
-                          lightStartTime: fac?.defaultLightStartTime || '',
-                          lightHours: calculatedHours,
-                        };
-                      });
-                    }}
-                  >
-                    {facilities.map((f) => <option key={f.id} value={f.name}>{f.name}</option>)}
-                  </select>
-                </div>
-
-                {/* 保護者名 */}
-                <div className="form-group">
-                  <label className="form-label">保護者名 (予約者)</label>
-                  {reservers.length === 0 ? (
-                    <p style={{ color: 'var(--color-accent)', fontSize: '0.875rem', padding: '0.5rem 0' }}>
-                      ※保護者が登録されていません。「設定」タブから登録してください。
-                    </p>
-                  ) : (
-                    <select className="form-select" required value={formData.reserverName} onChange={(e) => setFormData((prev) => ({ ...prev, reserverName: e.target.value }))}>
-                      <option value="" disabled>保護者を選択してください</option>
-                      {reservers.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
-                    </select>
-                  )}
-                </div>
-
-                {/* 料金種別 */}
-                <div className="form-group">
-                  <label className="form-label">料金種別</label>
-                  <select
-                    className="form-select"
-                    value={formData.feeType}
-                    disabled={selectedFacilityObj ? !selectedFacilityObj.allowChildRate : false}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, feeType: e.target.value as FeeType }))}
-                  >
-                    <option value="大人">{getFeeTypeLabel('大人')}</option>
-                    {selectedFacilityObj?.allowChildRate && (
-                      <option value="子供">{getFeeTypeLabel('子供')}</option>
-                    )}
-                  </select>
-                  {selectedFacilityObj && !selectedFacilityObj.allowChildRate && (
-                    <p className="help-text">※選択した施設は大人料金のみ適用可能です。</p>
-                  )}
-                </div>
-
-                {/* 支払方法 / 返金ステータス */}
-                <div className="form-group">
-                  <label className="form-label">支払方法 / 返金ステータス</label>
-                  <select
-                    className="form-select"
-                    value={formData.settlementStatus}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, settlementStatus: e.target.value as SettlementStatus }))}
-                  >
-                    <option value="未返金">立替払い（未返金）</option>
-                    <option value="返金済">立替払い（返金済）</option>
-                    <option value="窓口精算">窓口精算</option>
-                  </select>
-                  <p className="help-text">
-                    {formData.settlementStatus === '窓口精算'
-                      ? '※窓口精算の予約は、保護者別の立替・返金額集計から除外されます。'
-                      : '※立替払いの予約は、保護者別の立替・返金額集計の対象となります。'}
-                  </p>
-                </div>
-
-                {/* コート利用時間 */}
-                <div className="form-row">
-                  <div className="form-group">
-                    <label className="form-label">コート利用開始</label>
-                    <input
-                      type="time"
-                      className="form-input"
-                      required
-                      value={formData.courtStartTime}
-                      onChange={(e) => {
-                        const start = e.target.value;
-                        setFormData((prev) => {
-                          const calculatedHours = calculateLightHours(start, prev.courtEndTime, prev.lightStartTime);
-                          return { ...prev, courtStartTime: start, lightHours: calculatedHours };
-                        });
-                      }}
-                    />
+              <div className="sheet-backdrop" onClick={() => setIsFormOpen(false)}>
+                <form className="sheet" onSubmit={handleSubmitReservation} onClick={(e) => e.stopPropagation()}>
+                  <div className="sheet-header">
+                    <div>
+                      <h4 style={{ fontSize: '1rem', color: 'var(--color-primary)' }}>
+                        {editingReservationId ? '予約内容を編集' : '新規予約を登録'}
+                      </h4>
+                      <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginTop: '0.15rem' }}>{formatDateJa(selectedDateStr)}</p>
+                    </div>
+                    <button type="button" className="sheet-close" aria-label="閉じる" onClick={() => setIsFormOpen(false)}>✕</button>
                   </div>
-                  <div className="form-group">
-                    <label className="form-label">コート利用終了</label>
-                    <input
-                      type="time"
-                      className="form-input"
-                      required
-                      value={formData.courtEndTime}
-                      onChange={(e) => {
-                        const end = e.target.value;
-                        setFormData((prev) => {
-                          const calculatedHours = calculateLightHours(prev.courtStartTime, end, prev.lightStartTime);
-                          return { ...prev, courtEndTime: end, lightHours: calculatedHours };
-                        });
-                      }}
-                    />
-                  </div>
-                </div>
 
-                {/* 照明利用開始時間 */}
-                <div className="form-row">
-                  <div className="form-group">
-                    <label className="form-label">
-                      照明利用開始時間 (任意)
-                    </label>
-                    <input
-                      type="time"
-                      className="form-input"
-                      value={formData.lightStartTime}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setFormData((prev) => {
-                          const calculatedHours = calculateLightHours(prev.courtStartTime, prev.courtEndTime, val);
-                          return { ...prev, lightStartTime: val, lightHours: calculatedHours };
-                        });
-                      }}
-                    />
-                    <p className="help-text" style={{ fontSize: '0.75rem', marginTop: '0.25rem', color: 'var(--color-text-muted)' }}>
-                      ※コート終了時間までの照明時間が自動計算されます
-                    </p>
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">
-                      照明利用時間 (時間単位)
-                      {selectedFacilityObj && selectedFacilityObj.lightRatePerHour > 0 && (
-                        <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginLeft: '0.5rem', fontWeight: 400 }}>
-                          ({selectedFacilityObj.lightRatePerHour.toLocaleString()}円/時)
-                        </span>
+                  <div className="sheet-body">
+                    {/* 保護者名 */}
+                    <div className="form-group">
+                      <label className="form-label">保護者名 (予約者)</label>
+                      {reservers.length === 0 ? (
+                        <p style={{ color: 'var(--color-accent)', fontSize: '0.875rem', padding: '0.5rem 0' }}>
+                          ※保護者が登録されていません。「設定」タブから登録してください。
+                        </p>
+                      ) : (
+                        <select className="form-select" required value={formData.reserverName} onChange={(e) => setFormData((prev) => ({ ...prev, reserverName: e.target.value }))}>
+                          <option value="" disabled>保護者を選択してください</option>
+                          {sortedReservers.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
+                        </select>
                       )}
-                    </label>
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      className="form-input"
-                      value={formData.lightHours}
-                      onChange={(e) => setFormData((prev) => ({ ...prev, lightHours: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
-                    />
+                    </div>
+
+                    {/* 利用施設 */}
+                    <div className="form-group">
+                      <label className="form-label">利用施設</label>
+                      <select
+                        className="form-select"
+                        required
+                        value={formData.facilityName}
+                        onChange={(e) => {
+                          const fac = facilities.find((f) => f.name === e.target.value);
+                          setFormData((prev) => {
+                            const calculatedHours = calculateLightHours(prev.courtStartTime, prev.courtEndTime, fac?.defaultLightStartTime || '');
+                            return {
+                              ...prev,
+                              facilityName: e.target.value,
+                              feeType: fac && !fac.allowChildRate ? '大人' : prev.feeType,
+                              lightStartTime: fac?.defaultLightStartTime || '',
+                              lightHours: calculatedHours,
+                            };
+                          });
+                        }}
+                      >
+                        {facilities.map((f) => <option key={f.id} value={f.name}>{f.name}</option>)}
+                      </select>
+                    </div>
+
+                    {/* コート利用時間 */}
+                    <div className="form-row">
+                      <div className="form-group">
+                        <label className="form-label">コート利用開始</label>
+                        <input
+                          type="time"
+                          className="form-input"
+                          required
+                          value={formData.courtStartTime}
+                          onChange={(e) => {
+                            const start = e.target.value;
+                            setFormData((prev) => {
+                              const calculatedHours = calculateLightHours(start, prev.courtEndTime, prev.lightStartTime);
+                              return { ...prev, courtStartTime: start, lightHours: calculatedHours };
+                            });
+                          }}
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">コート利用終了</label>
+                        <input
+                          type="time"
+                          className="form-input"
+                          required
+                          value={formData.courtEndTime}
+                          onChange={(e) => {
+                            const end = e.target.value;
+                            setFormData((prev) => {
+                              const calculatedHours = calculateLightHours(prev.courtStartTime, end, prev.lightStartTime);
+                              return { ...prev, courtEndTime: end, lightHours: calculatedHours };
+                            });
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* 照明利用開始時間 */}
+                    <div className="form-row">
+                      <div className="form-group">
+                        <label className="form-label">
+                          照明利用開始時間 (任意)
+                        </label>
+                        <input
+                          type="time"
+                          className="form-input"
+                          value={formData.lightStartTime}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFormData((prev) => {
+                              const calculatedHours = calculateLightHours(prev.courtStartTime, prev.courtEndTime, val);
+                              return { ...prev, lightStartTime: val, lightHours: calculatedHours };
+                            });
+                          }}
+                        />
+                        <p className="help-text" style={{ fontSize: '0.75rem', marginTop: '0.25rem', color: 'var(--color-text-muted)' }}>
+                          ※コート終了時間までの照明時間が自動計算されます
+                        </p>
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">
+                          照明利用時間 (時間単位)
+                          {selectedFacilityObj && selectedFacilityObj.lightRatePerHour > 0 && (
+                            <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginLeft: '0.5rem', fontWeight: 400 }}>
+                              ({selectedFacilityObj.lightRatePerHour.toLocaleString()}円/時)
+                            </span>
+                          )}
+                        </label>
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          className="form-input"
+                          value={formData.lightHours}
+                          onChange={(e) => setFormData((prev) => ({ ...prev, lightHours: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
+                        />
+                      </div>
+                    </div>
+
+                    {/* メモ欄 */}
+                    <div className="form-group">
+                      <label className="form-label">メモ (コート番号など自由記入)</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="例: コートA利用、雨天中断など"
+                        value={formData.memo}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, memo: e.target.value }))}
+                      />
+                    </div>
+
+
+                    {/* 料金種別・支払方法（変更することが少ないので折りたたむ） */}
+                    <details className="sheet-details">
+                      <summary>
+                        料金種別・支払方法
+                        <span style={{ color: 'var(--color-text-muted)', fontWeight: 400, marginLeft: '0.5rem' }}>
+                          {(selectedFacilityObj && !selectedFacilityObj.allowChildRate ? '大人' : formData.feeType)}料金 / {formData.settlementStatus === '窓口精算' ? '窓口精算' : `立替（${formData.settlementStatus === '返金済' ? '返金済' : '未返金'}）`}
+                        </span>
+                      </summary>
+                      <div style={{ marginTop: '0.75rem' }}>
+                        {/* 料金種別 */}
+                        <div className="form-group">
+                          <label className="form-label">料金種別</label>
+                          <select
+                            className="form-select"
+                            value={formData.feeType}
+                            disabled={selectedFacilityObj ? !selectedFacilityObj.allowChildRate : false}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, feeType: e.target.value as FeeType }))}
+                          >
+                            <option value="大人">{getFeeTypeLabel('大人')}</option>
+                            {selectedFacilityObj?.allowChildRate && (
+                              <option value="子供">{getFeeTypeLabel('子供')}</option>
+                            )}
+                          </select>
+                          {selectedFacilityObj && !selectedFacilityObj.allowChildRate && (
+                            <p className="help-text">※選択した施設は大人料金のみ適用可能です。</p>
+                          )}
+                        </div>
+
+                        {/* 支払方法 / 返金ステータス */}
+                        <div className="form-group">
+                          <label className="form-label">支払方法 / 返金ステータス</label>
+                          <select
+                            className="form-select"
+                            value={formData.settlementStatus}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, settlementStatus: e.target.value as SettlementStatus }))}
+                          >
+                            <option value="未返金">立替払い（未返金）</option>
+                            <option value="返金済">立替払い（返金済）</option>
+                            <option value="窓口精算">窓口精算</option>
+                          </select>
+                          <p className="help-text">
+                            {formData.settlementStatus === '窓口精算'
+                              ? '※窓口精算の予約は、保護者別の立替・返金額集計から除外されます。'
+                              : '※立替払いの予約は、保護者別の立替・返金額集計の対象となります。'}
+                          </p>
+                        </div>
+
+                      </div>
+                    </details>
                   </div>
-                </div>
 
-                {/* メモ欄 */}
-                <div className="form-group">
-                  <label className="form-label">メモ (コート番号など自由記入)</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="例: コートA利用、雨天中断など"
-                    value={formData.memo}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, memo: e.target.value }))}
-                  />
-                </div>
-
-                <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem' }}>
-                  <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
-                    {editingReservationId ? '更新する' : '登録する'}
-                  </button>
-                  <button type="button" className="btn btn-secondary" style={{ width: 'auto' }} onClick={() => setIsFormOpen(false)}>
-                    キャンセル
-                  </button>
-                </div>
-              </form>
+                  <div className="sheet-footer">
+                    <div className="fee-preview">
+                      {feePreview ? (
+                        <>
+                          <span>コート {feePreview.courtFee.toLocaleString()}円{feePreview.lightFee > 0 ? ` ＋ 照明 ${feePreview.lightFee.toLocaleString()}円` : ''}</span>
+                          <strong>合計 {feePreview.totalFee.toLocaleString()}円</strong>
+                        </>
+                      ) : (
+                        <span>施設を選ぶと金額が表示されます</span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                      <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
+                        {editingReservationId ? '更新する' : '登録する'}
+                      </button>
+                      <button type="button" className="btn btn-secondary" style={{ width: 'auto' }} onClick={() => setIsFormOpen(false)}>
+                        キャンセル
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
             )}
 
             {/* 当日の予約カードリスト */}
@@ -1559,7 +1646,7 @@ export default function Home() {
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                     <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
-                      📅 {selectedReservationAction.date}
+                      📅 {formatDateJa(selectedReservationAction.date)}
                     </span>
                     <div style={{ display: 'flex', gap: '0.35rem' }}>
                       <span className="facility-badge" style={{ fontSize: '0.75rem' }}>
@@ -1721,7 +1808,7 @@ export default function Home() {
                     ✏️ この予約を編集する
                   </button>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '0.65rem' }}>
                     <button
                       type="button"
                       className="btn btn-secondary"
@@ -1738,23 +1825,19 @@ export default function Home() {
                     >
                       {selectedReservationAction.status === 'cancelled' ? '↩️ 予約を復元' : '🚫 予約取消'}
                     </button>
-
+                  </div>
+                  {/* 削除は取り消せないため、他のボタンから離して配置 */}
+                  <div className="danger-zone">
                     <button
                       type="button"
-                      className="btn btn-secondary"
-                      style={{
-                        padding: '0.7rem 0.5rem',
-                        fontSize: '0.85rem',
-                        color: 'var(--color-accent)',
-                        borderColor: 'rgba(244, 63, 94, 0.4)',
-                      }}
+                      className="btn-delete-link"
                       onClick={() => {
                         const r = selectedReservationAction;
                         setSelectedReservationAction(null);
                         handleDeleteReservation(r.id);
                       }}
                     >
-                      🗑️ 削除する
+                      🗑️ この予約を削除する
                     </button>
                   </div>
                 </div>
@@ -2044,7 +2127,7 @@ export default function Home() {
                           >
                             {/* 日付 */}
                             <td style={{ padding: '12px 8px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                              {record.date.replace(/^\d{4}-/, '')}
+                              {formatDateShort(record.date)}
                             </td>
                             {/* 摘要・分類 */}
                             <td style={{ padding: '12px 8px', verticalAlign: 'middle' }}>
@@ -2134,7 +2217,7 @@ export default function Home() {
                   }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                       <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
-                        📅 {selectedLedgerAction.date}
+                        📅 {formatDateJa(selectedLedgerAction.date)}
                       </span>
                       <div style={{ display: 'flex', gap: '0.35rem' }}>
                         <span style={{
@@ -2206,13 +2289,16 @@ export default function Home() {
                     <button
                       type="button"
                       className="btn btn-secondary"
-                      style={{
-                        color: 'var(--color-accent)',
-                        borderColor: 'rgba(244, 63, 94, 0.4)',
-                        background: 'rgba(244, 63, 94, 0.08)',
-                        padding: '0.8rem 1rem',
-                        fontSize: '0.95rem',
-                      }}
+                      style={{ padding: '0.65rem 1rem', marginTop: '0.25rem' }}
+                      onClick={() => setSelectedLedgerAction(null)}
+                    >
+                      キャンセル
+                    </button>
+                  </div>
+                  <div className="danger-zone">
+                    <button
+                      type="button"
+                      className="btn-delete-link"
                       onClick={() => {
                         const id = selectedLedgerAction.id;
                         setSelectedLedgerAction(null);
@@ -2220,14 +2306,6 @@ export default function Home() {
                       }}
                     >
                       🗑️ このデータを削除する
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      style={{ padding: '0.65rem 1rem', marginTop: '0.25rem' }}
-                      onClick={() => setSelectedLedgerAction(null)}
-                    >
-                      キャンセル
                     </button>
                   </div>
                 </div>
@@ -2241,9 +2319,39 @@ export default function Home() {
       {activeTab === 'report' && (
         <section>
           <div className="card">
-            <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-              <label className="form-label">対象年月を選択</label>
-              <input type="month" className="form-input" value={reportMonth} onChange={(e) => setReportMonth(e.target.value)} />
+            <div className="calendar-header" style={{ marginBottom: '1rem' }}>
+              <button className="calendar-nav-btn" onClick={() => changeReportMonth(-1)}>&lt; 前月</button>
+              <label style={{ position: 'relative', cursor: 'pointer' }}>
+                <span className="calendar-month-title">{formatMonthJa(reportMonth)}</span>
+                <input
+                  type="month"
+                  aria-label="対象年月を選択"
+                  value={reportMonth}
+                  onChange={(e) => e.target.value && setReportMonth(e.target.value)}
+                  style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
+                />
+              </label>
+              <button className="calendar-nav-btn" onClick={() => changeReportMonth(1)}>翌月 &gt;</button>
+            </div>
+
+            {/* 月の合計 */}
+            <div className="report-summary">
+              <div>
+                <div className="report-summary-label">立替合計</div>
+                <div className="report-summary-value">{monthSummary.refundTotal.toLocaleString()}円</div>
+              </div>
+              <div>
+                <div className="report-summary-label">未返金</div>
+                <div className="report-summary-value" style={{ color: monthSummary.unpaidTotal > 0 ? 'var(--color-accent)' : 'var(--color-success)' }}>
+                  {monthSummary.unpaidTotal.toLocaleString()}円
+                </div>
+                <div className="report-summary-sub">{monthSummary.unpaidPeople > 0 ? `${monthSummary.unpaidPeople}人` : 'なし'}</div>
+              </div>
+              <div>
+                <div className="report-summary-label">窓口精算</div>
+                <div className="report-summary-value" style={{ color: 'var(--color-text-main)' }}>{monthSummary.counterTotal.toLocaleString()}円</div>
+                <div className="report-summary-sub">予約 {monthSummary.activeCount}件</div>
+              </div>
             </div>
 
             {report.length === 0 ? (
@@ -2326,7 +2434,7 @@ export default function Home() {
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.9rem' }}>
                                     <div>
                                       <div style={{ fontWeight: 500 }}>
-                                        {isCancelled ? '（消）' : ''}{r.date.replace(/-/g, '/')} <span className="facility-badge" style={{ fontSize: '0.72rem' }}>{r.facilityName}</span>
+                                        {isCancelled ? '（消）' : ''}{formatDateShort(r.date)} <span className="facility-badge" style={{ fontSize: '0.72rem' }}>{r.facilityName}</span>
                                       </div>
                                       <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
                                         {r.courtStartTime}〜{r.courtEndTime}
@@ -2477,10 +2585,10 @@ export default function Home() {
                             {' | '}照明: {f.lightRatePerHour.toLocaleString()}円/h
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
+                        <div style={{ display: 'flex', gap: '1rem' }}>
                           <button
                             className="btn btn-secondary"
-                            style={{ width: 'auto', padding: '4px 10px', fontSize: '0.75rem' }}
+                            style={{ width: 'auto', padding: '8px 14px', fontSize: '0.8rem', minHeight: '40px' }}
                             onClick={() => {
                               setIsEditingFacility(true);
                               setIsFacilityFormOpen(true);
@@ -2496,8 +2604,7 @@ export default function Home() {
                             }}
                           >編集</button>
                           <button
-                            className="btn btn-secondary"
-                            style={{ width: 'auto', padding: '4px 10px', fontSize: '0.75rem', color: 'var(--color-accent)', borderColor: 'rgba(244,63,94,0.3)' }}
+                            className="btn-delete-sm"
                             onClick={() => handleDeleteFacility(f.id)}
                           >削除</button>
                         </div>
@@ -2529,8 +2636,7 @@ export default function Home() {
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span style={{ fontWeight: 500 }}>{r.name}</span>
                         <button
-                          className="btn btn-secondary"
-                          style={{ width: 'auto', padding: '4px 10px', fontSize: '0.75rem', color: 'var(--color-accent)', borderColor: 'rgba(244,63,94,0.3)' }}
+                          className="btn-delete-sm"
                           onClick={() => handleDeleteReserver(r.id)}
                         >削除</button>
                       </div>
@@ -2565,8 +2671,7 @@ export default function Home() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ fontWeight: 500 }}>{cat}</span>
                       <button
-                        className="btn btn-secondary"
-                        style={{ width: 'auto', padding: '4px 10px', fontSize: '0.75rem', color: 'var(--color-accent)', borderColor: 'rgba(244,63,94,0.3)' }}
+                        className="btn-delete-sm"
                         onClick={() => handleDeleteCategory(cat)}
                       >削除</button>
                     </div>
@@ -2723,6 +2828,29 @@ export default function Home() {
           </div>
         </section>
       )}
+
+      {/* タブナビゲーション（画面下部に固定） */}
+      <nav className="bottom-nav" aria-label="画面切り替え">
+        {([
+          ['calendar', '📅', 'カレンダー'],
+          ['ledger', '💰', '会計'],
+          ['report', '📊', 'レポート'],
+          ['settings', '⚙️', '設定'],
+        ] as const).map(([key, icon, label]) => (
+          <button
+            key={key}
+            className={`bottom-nav-btn ${activeTab === key ? 'active' : ''}`}
+            aria-current={activeTab === key ? 'page' : undefined}
+            onClick={() => {
+              setActiveTab(key);
+              window.scrollTo({ top: 0 });
+            }}
+          >
+            <span className="bottom-nav-icon" aria-hidden="true">{icon}</span>
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
 
       {/* トースト通知 */}
       <div className={`toast ${toast.show ? 'show' : ''}`}>
