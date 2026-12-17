@@ -1095,7 +1095,7 @@ export default function Home() {
           {/* 選択した日の予約一覧 ＆ 新規登録 */}
           <div className="card">
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '1.25rem' }}>
-              <h3 style={{ fontSize: '1.15rem' }}>{selectedDateStr} の予約</h3>
+              <h3 style={{ fontSize: '1.15rem' }}>{formatDateJa(selectedDateStr)} の予約</h3>
               <button
                 className="btn btn-primary"
                 style={{ width: 'auto', padding: '6px 14px', fontSize: '0.85rem' }}
@@ -1451,7 +1451,7 @@ export default function Home() {
                 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                     <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
-                      📅 {selectedReservationAction.date}
+                      📅 {formatDateJa(selectedReservationAction.date)}
                     </span>
                     <div style={{ display: 'flex', gap: '0.35rem' }}>
                       <span className="facility-badge" style={{ fontSize: '0.75rem' }}>
@@ -1936,7 +1936,7 @@ export default function Home() {
                           >
                             {/* 日付 */}
                             <td style={{ padding: '12px 8px', verticalAlign: 'middle', whiteSpace: 'nowrap' }}>
-                              {record.date.replace(/^\d{4}-/, '')}
+                              {formatDateShort(record.date)}
                             </td>
                             {/* 摘要・分類 */}
                             <td style={{ padding: '12px 8px', verticalAlign: 'middle' }}>
@@ -2026,7 +2026,7 @@ export default function Home() {
                   }}>
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>
                       <span style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)' }}>
-                        📅 {selectedLedgerAction.date}
+                        📅 {formatDateJa(selectedLedgerAction.date)}
                       </span>
                       <div style={{ display: 'flex', gap: '0.35rem' }}>
                         <span style={{
@@ -2218,7 +2218,7 @@ export default function Home() {
                                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.9rem' }}>
                                     <div>
                                       <div style={{ fontWeight: 500 }}>
-                                        {isCancelled ? '（消）' : ''}{r.date.replace(/-/g, '/')} <span className="facility-badge" style={{ fontSize: '0.72rem' }}>{r.facilityName}</span>
+                                        {isCancelled ? '（消）' : ''}{formatDateShort(r.date)} <span className="facility-badge" style={{ fontSize: '0.72rem' }}>{r.facilityName}</span>
                                       </div>
                                       <div style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginTop: '0.2rem' }}>
                                         {r.courtStartTime}〜{r.courtEndTime}
