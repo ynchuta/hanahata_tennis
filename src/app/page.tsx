@@ -1276,6 +1276,15 @@ export default function Home() {
                 })}
               </div>
             </div>
+
+            {/* 印の凡例 */}
+            <div className="calendar-legend" aria-label="印の意味">
+              <span><i className="legend-dot unsettled" />未返金</span>
+              <span><i className="legend-dot settled" />返金済</span>
+              <span><i className="legend-dot counter" />窓口精算</span>
+              <span style={{ opacity: 0.5, textDecoration: 'line-through' }}>取消</span>
+              {sunsetSettings.showOnCalendar && <span style={{ color: '#f59e0b' }}>🌅 日没</span>}
+            </div>
           </div>
 
           {/* 選択した日の予約一覧 ＆ 新規登録 */}

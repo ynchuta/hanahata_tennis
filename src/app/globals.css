@@ -944,3 +944,31 @@ input:checked + .slider:before {
   filter: none;
   opacity: 1;
 }
+
+/* ─── カレンダーの凡例 ─── */
+.calendar-legend {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.4rem 0.9rem;
+  margin-top: 0.75rem;
+  font-size: 0.72rem;
+  color: var(--color-text-muted);
+}
+
+.calendar-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.legend-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+}
+
+.legend-dot.unsettled { background: var(--color-accent); }
+.legend-dot.settled { background: var(--color-success); }
+.legend-dot.counter { background: var(--color-secondary); }
