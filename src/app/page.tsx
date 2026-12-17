@@ -1,29 +1,57 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
-import { Facility, Reservation, MonthlyReportRow, FeeType, SettlementStatus, LedgerRecord, LedgerCategory } from '@/types';
+import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { Facility, Reservation, MonthlyReportRow, FeeType, SettlementStatus, LedgerRecord, LedgerCategory, Reserver, SunsetSettings } from '@/types';
+import { getRepository, requestPersistentStorage, downloadTextFile } from '@/lib/local/browser';
+import { buildMonthlyReport } from '@/lib/report';
+import { AppData, AppMeta } from '@/lib/local/schema';
+import { backupFileName, countData, createBackup, describeCounts, parseBackup, shouldRemindBackup, BACKUP_REMINDER_DAYS } from '@/lib/local/backup';
+import { importFromSheetsCsv, SHEET_LABELS } from '@/lib/local/sheetsImport';
 
+// カレンダー構築（前月末・翌月初を含めて6週間分の日付を返す）
+function getDaysInMonth(date: Date): Date[] {
+  const year = date.getFullYear();
+  const month = date.getMonth();
+  const firstDay = new Date(year, month, 1);
+  const lastDay = new Date(year, month + 1, 0);
+  const days: Date[] = [];
 
-interface Reserver {
-  id: string;
-  name: string;
+  for (let i = firstDay.getDay(); i > 0; i--) days.push(new Date(year, month, 1 - i));
+  for (let i = 1; i <= lastDay.getDate(); i++) days.push(new Date(year, month, i));
+  const remaining = 42 - days.length;
+  for (let i = 1; i <= remaining; i++) days.push(new Date(year, month + 1, i));
+  return days;
+}
+
+/** 日没・薄明時刻をまとめて取得する（取得できなかった日は含まれない） */
+async function fetchSunsetTimes(targetDates: string[], settings: SunsetSettings): Promise<Record<string, string>> {
+  const params = new URLSearchParams({
+    dates: targetDates.join(','),
+    lat: String(settings.latitude),
+    lng: String(settings.longitude),
+    twilightType: settings.twilightType,
+  });
+  const res = await fetch(`/api/sunset?${params.toString()}`);
+  if (!res.ok) return {};
+  const json = await res.json();
+  const result: Record<string, string> = {};
+  Object.entries((json.data ?? {}) as Record<string, { selectedTime?: string }>).forEach(([dateStr, val]) => {
+    if (val?.selectedTime) result[dateStr] = val.selectedTime;
+  });
+  return result;
 }
 
 export default function Home() {
-  // 共有アカウント簡易認証用のステート
-  const [isLoggedIn, setIsLoggedIn] = useState(false);
-  const [isAuthChecking, setIsAuthChecking] = useState(true);
-  const [loginId, setLoginId] = useState('');
-  const [loginPassword, setLoginPassword] = useState('');
-  const [loginError, setLoginError] = useState('');
-  const [loginLoading, setLoginLoading] = useState(false);
+  // 端末内データの読み込み状態
+  const [isDataLoaded, setIsDataLoaded] = useState(false);
+  const [storagePersisted, setStoragePersisted] = useState<boolean | null>(null);
+  const [backupMeta, setBackupMeta] = useState<AppMeta>({});
 
   const [activeTab, setActiveTab] = useState<'calendar' | 'ledger' | 'report' | 'settings'>('calendar');
 
   const [facilities, setFacilities] = useState<Facility[]>([]);
   const [reservers, setReservers] = useState<Reserver[]>([]);
   const [reservations, setReservations] = useState<Reservation[]>([]);
-  const [report, setReport] = useState<MonthlyReportRow[]>([]);
   const [ledgerRecords, setLedgerRecords] = useState<LedgerRecord[]>([]);
 
   // ローカルタイムゾーンでの日付文字列変換（JST/UTCズレ防止）
@@ -115,6 +143,7 @@ export default function Home() {
   });
   const [isSunsetSettingsLoaded, setIsSunsetSettingsLoaded] = useState(false);
   const [sunsetDataMap, setSunsetDataMap] = useState<Record<string, string>>({});
+  const requestedSunsetDatesRef = useRef<Set<string>>(new Set());
   const [sunsetForm, setSunsetForm] = useState({
     showOnCalendar: true,
     locationName: '福岡市南区桧原（テニスコート）',
@@ -130,158 +159,122 @@ export default function Home() {
     }
   }, []);
 
+  const repo = getRepository();
+
+  /** 端末保存の処理で起きたエラーを画面に表示する */
+  const showError = useCallback((err: unknown, fallback: string) => {
+    console.error(err);
+    const msg = err instanceof Error && err.message ? err.message : fallback;
+    showToast(`エラー: ${msg}`);
+  }, [showToast]);
+
+  const refreshMeta = useCallback(async () => {
+    try {
+      setBackupMeta(await repo.getMeta());
+    } catch (err) { console.error(err); }
+  }, [repo]);
+
   const fetchFacilities = useCallback(async () => {
     try {
-      const res = await fetch('/api/facilities');
-      if (res.ok) {
-        const data = await res.json();
-        setFacilities(data);
-        if (data.length > 0) {
-          setFormData((prev) => prev.facilityName ? prev : {
-            ...prev,
-            facilityName: data[0].name,
-            feeType: data[0].allowChildRate ? '子供' : '大人'
-          });
-        }
+      const data = await repo.getFacilities();
+      setFacilities(data);
+      if (data.length > 0) {
+        setFormData((prev) => prev.facilityName ? prev : {
+          ...prev,
+          facilityName: data[0].name,
+          feeType: data[0].allowChildRate ? '子供' : '大人'
+        });
       }
     } catch (err) { console.error(err); }
-  }, []);
+  }, [repo]);
 
   const fetchReservers = useCallback(async () => {
     try {
-      const res = await fetch('/api/reservers');
-      if (res.ok) {
-        const data = await res.json();
-        setReservers(data);
-        if (data.length > 0) {
-          setFormData((prev) => prev.reserverName ? prev : { ...prev, reserverName: data[0].name });
-        }
+      const data = await repo.getReservers();
+      setReservers(data);
+      if (data.length > 0) {
+        setFormData((prev) => prev.reserverName ? prev : { ...prev, reserverName: data[0].name });
       }
     } catch (err) { console.error(err); }
-  }, []);
+  }, [repo]);
 
   const fetchReservations = useCallback(async () => {
     try {
-      const res = await fetch('/api/records');
-      if (res.ok) setReservations(await res.json());
+      setReservations(await repo.getReservations());
     } catch (err) { console.error(err); }
-  }, []);
-
-  const fetchReport = useCallback(async () => {
-    try {
-      const res = await fetch(`/api/summary?month=${reportMonth}`);
-      if (res.ok) setReport(await res.json());
-    } catch (err) { console.error(err); }
-  }, [reportMonth]);
+  }, [repo]);
 
   const fetchCategories = useCallback(async () => {
     try {
-      const res = await fetch('/api/categories');
-      if (res.ok) {
-        const data: LedgerCategory[] = await res.json();
-        setCategoryList(data);
-        const names = data.map((c) => c.name);
-        setCategories(names);
-        if (names.length > 0) {
-          setLedgerForm((prev) => {
-            if (!names.includes(prev.category)) {
-              return { ...prev, category: names[0] };
-            }
-            return prev;
-          });
-        }
+      const data = await repo.getCategories();
+      setCategoryList(data);
+      const names = data.map((c) => c.name);
+      setCategories(names);
+      if (names.length > 0) {
+        setLedgerForm((prev) => names.includes(prev.category) ? prev : { ...prev, category: names[0] });
       }
     } catch (err) {
-      console.error('Failed to fetch categories:', err);
+      console.error('Failed to load categories:', err);
     }
-  }, []);
+  }, [repo]);
 
   const fetchLedgerRecords = useCallback(async () => {
     try {
-      const res = await fetch('/api/ledger');
-      if (res.ok) {
-        const data = await res.json();
-        setLedgerRecords(data);
-      }
+      setLedgerRecords(await repo.getLedgerRecords());
     } catch (err) { console.error(err); }
+  }, [repo]);
+
+  const applySunsetSettings = useCallback((data: SunsetSettings) => {
+    setSunsetSettings(data);
+    setSunsetForm({
+      showOnCalendar: data.showOnCalendar,
+      locationName: data.locationName,
+      latitude: String(data.latitude),
+      longitude: String(data.longitude),
+      twilightType: data.twilightType,
+    });
   }, []);
 
   const fetchSunsetSettings = useCallback(async () => {
     try {
-      const res = await fetch('/api/sunset-settings');
-      if (res.ok) {
-        const data = await res.json();
-        setSunsetSettings(data);
-        setSunsetForm({
-          showOnCalendar: data.showOnCalendar ?? true,
-          locationName: data.locationName || '福岡市南区桧原（テニスコート）',
-          latitude: String(data.latitude ?? 33.54),
-          longitude: String(data.longitude ?? 130.395),
-          twilightType: data.twilightType || 'civil',
-        });
-      }
+      applySunsetSettings(await repo.getSunsetSettings());
     } catch (e) {
-      console.error('Failed to fetch sunset settings:', e);
+      console.error('Failed to load sunset settings:', e);
     } finally {
       setIsSunsetSettingsLoaded(true);
     }
-  }, []);
+  }, [repo, applySunsetSettings]);
 
-  const fetchSunsets = useCallback(async (targetDates: string[], settings: typeof sunsetSettings) => {
-    if (targetDates.length === 0) return;
-    try {
-      const datesQuery = targetDates.join(',');
-      const res = await fetch(
-        `/api/sunset?dates=${datesQuery}&lat=${settings.latitude}&lng=${settings.longitude}&twilightType=${settings.twilightType}`
-      );
-      if (res.ok) {
-        const json = await res.json();
-        if (json.data) {
-          setSunsetDataMap((prev) => {
-            const next = { ...prev };
-            Object.entries(json.data as Record<string, { selectedTime: string }>).forEach(([dateStr, val]) => {
-              if (val && val.selectedTime) {
-                next[dateStr] = val.selectedTime;
-              }
-            });
-            return next;
-          });
-        }
+  /** 端末内の全データを読み込み直す（起動時・バックアップ読み込み後） */
+  const loadAll = useCallback(async () => {
+    await Promise.all([
+      fetchFacilities(),
+      fetchReservers(),
+      fetchReservations(),
+      fetchLedgerRecords(),
+      fetchCategories(),
+      fetchSunsetSettings(),
+      refreshMeta(),
+    ]);
+  }, [fetchFacilities, fetchReservers, fetchReservations, fetchLedgerRecords, fetchCategories, fetchSunsetSettings, refreshMeta]);
+
+  // 起動時に端末内のデータを読み込み、ブラウザに保存データの永続化を依頼する
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      await loadAll();
+      const persisted = await requestPersistentStorage();
+      if (!cancelled) {
+        setStoragePersisted(persisted);
+        setIsDataLoaded(true);
       }
-    } catch (e) {
-      console.error('Failed to fetch sunset times:', e);
-    }
-  }, []);
-
-  // セッション（LocalStorage）のチェック
-  useEffect(() => {
-    const auth = localStorage.getItem('nighter_auth');
-    if (auth === 'true') {
-      Promise.resolve().then(() => {
-        setIsLoggedIn(true);
-      });
-    }
-    Promise.resolve().then(() => {
-      setIsAuthChecking(false);
-    });
-  }, []);
-
-  useEffect(() => {
-    if (isLoggedIn) {
-      Promise.resolve().then(() => {
-        fetchFacilities();
-        fetchReservers();
-        fetchReservations();
-        fetchLedgerRecords();
-        fetchCategories();
-        fetchSunsetSettings();
-      });
-    }
-  }, [isLoggedIn, fetchFacilities, fetchReservers, fetchReservations, fetchLedgerRecords, fetchCategories, fetchSunsetSettings]);
+    })();
+    return () => { cancelled = true; };
+  }, [loadAll]);
 
   // カレンダーの表示月や予約・選択日の変化に合わせて日没時刻を一括取得
   useEffect(() => {
-    if (!isLoggedIn || !isSunsetSettingsLoaded || !sunsetSettings.showOnCalendar) return;
+    if (!isDataLoaded || !isSunsetSettingsLoaded || !sunsetSettings.showOnCalendar) return;
     const days = getDaysInMonth(currentDate);
     const dateStrs = days.map(toLocalDateStr);
 
@@ -294,119 +287,59 @@ export default function Home() {
       }
     });
 
-    const datesToFetch = Array.from(targetSet).filter((d) => !sunsetDataMap[d]);
-    if (datesToFetch.length > 0) {
-      fetchSunsets(datesToFetch, sunsetSettings);
-    }
-  }, [currentDate, reservations, selectedDateStr, isLoggedIn, isSunsetSettingsLoaded, sunsetSettings, sunsetDataMap, fetchSunsets]);
+    // 同じ日を何度も問い合わせないよう、問い合わせ済みの日を記録しておく
+    const datesToFetch = Array.from(targetSet).filter((d) => !sunsetDataMap[d] && !requestedSunsetDatesRef.current.has(d));
+    if (datesToFetch.length === 0) return;
+    datesToFetch.forEach((d) => requestedSunsetDatesRef.current.add(d));
+    fetchSunsetTimes(datesToFetch, sunsetSettings)
+      .then((times) => {
+        if (Object.keys(times).length > 0) setSunsetDataMap((prev) => ({ ...prev, ...times }));
+      })
+      .catch((e) => console.error('Failed to fetch sunset times:', e));
+  }, [currentDate, reservations, selectedDateStr, isDataLoaded, isSunsetSettingsLoaded, sunsetSettings, sunsetDataMap]);
 
-  // カレンダーの月（currentDate）と集計レポートの対象月（reportMonth）を連動させる
-  useEffect(() => {
-    const y = currentDate.getFullYear();
-    const m = String(currentDate.getMonth() + 1).padStart(2, '0');
-    setReportMonth(`${y}-${m}`);
-  }, [currentDate]);
+  // 月次レポートは予約データから画面内で集計する
+  const report: MonthlyReportRow[] = useMemo(
+    () => buildMonthlyReport(reservations, reportMonth),
+    [reservations, reportMonth]
+  );
 
-  useEffect(() => {
-    if (isLoggedIn) {
-      Promise.resolve().then(() => {
-        fetchReport();
-      });
-    }
-  }, [reportMonth, reservations, isLoggedIn, fetchReport]);
+  // データ変更・バックアップ書き出しのたびに「最終更新日時」などを反映する
+  useEffect(() => repo.subscribe(setBackupMeta), [repo]);
 
-  // ログイン処理
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginLoading(true);
-    setLoginError('');
-    try {
-      const res = await fetch('/api/auth', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ username: loginId, password: loginPassword }),
-      });
-      if (res.ok) {
-        localStorage.setItem('nighter_auth', 'true');
-        setIsLoggedIn(true);
-        showToast('ログインしました');
-      } else {
-        const errData = await res.json();
-        setLoginError(errData.error || 'ログインに失敗しました');
-      }
-    } catch (err) {
-      console.error(err);
-      setLoginError('通信エラーが発生しました');
-    } finally {
-      setLoginLoading(false);
-    }
-  };
-
-  // ログアウト処理
-  const handleLogout = () => {
-    if (confirm('ログアウトしますか？')) {
-      localStorage.removeItem('nighter_auth');
-      setIsLoggedIn(false);
-      setLoginId('');
-      setLoginPassword('');
-      setLoginError('');
-    }
-  };
-
-  // 会計分類の追加（DB / スプレッドシート保存）
+  // 会計分類の追加
   const handleAddCategory = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanName = newCategoryName.trim();
     if (!cleanName) return;
-    if (categories.includes(cleanName)) {
-      showToast('その分類は既に登録されています');
-      return;
-    }
-    showToast('分類を追加中...', 0, true);
     try {
-      const res = await fetch('/api/categories', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: cleanName }),
-      });
-      if (res.ok) {
-        await fetchCategories();
-        setLedgerForm((prev) => ({ ...prev, category: cleanName }));
-        setNewCategoryName('');
-        showToast(`分類「${cleanName}」を追加しました`);
-      } else {
-        showToast('分類の追加に失敗しました');
-      }
+      await repo.addCategory(cleanName);
+      await fetchCategories();
+      setLedgerForm((prev) => ({ ...prev, category: cleanName }));
+      setNewCategoryName('');
+      showToast(`分類「${cleanName}」を追加しました`);
     } catch (err) {
-      console.error(err);
-      showToast('通信エラーが発生しました');
+      showError(err, '分類の追加に失敗しました');
     }
   };
 
-  // 会計分類の削除（DB / スプレッドシート削除）
+  // 会計分類の削除
   const handleDeleteCategory = async (catToDelete: string) => {
     if (categories.length <= 1) {
       showToast('分類は最低1つ必要です');
       return;
     }
-    if (confirm(`分類「${catToDelete}」を削除しますか？\n※既存の履歴に登録されている分類名はそのまま残ります。`)) {
-      showToast('分類を削除中...', 0, true);
-      try {
-        const targetObj = categoryList.find((c) => c.name === catToDelete);
-        const url = targetObj
-          ? `/api/categories?id=${encodeURIComponent(targetObj.id)}`
-          : `/api/categories?name=${encodeURIComponent(catToDelete)}`;
-        const res = await fetch(url, { method: 'DELETE' });
-        if (res.ok) {
-          await fetchCategories();
-          showToast(`分類「${catToDelete}」を削除しました`);
-        } else {
-          showToast('分類の削除に失敗しました');
-        }
-      } catch (err) {
-        console.error(err);
-        showToast('通信エラーが発生しました');
+    if (!confirm(`分類「${catToDelete}」を削除しますか？\n※既存の履歴に登録されている分類名はそのまま残ります。`)) return;
+    try {
+      const targetObj = categoryList.find((c) => c.name === catToDelete);
+      if (!targetObj || !(await repo.deleteCategory(targetObj.id))) {
+        showToast('分類の削除に失敗しました');
+        return;
       }
+      await fetchCategories();
+      showToast(`分類「${catToDelete}」を削除しました`);
+    } catch (err) {
+      showError(err, '分類の削除に失敗しました');
     }
   };
 
@@ -458,23 +391,18 @@ export default function Home() {
   // 会計データの削除
   const handleDeleteLedger = async (id: string) => {
     if (!confirm('この会計データを削除しますか？\n※残高は時系列で自動再計算されます。')) return;
-    showToast('削除中...', 0, true);
     try {
-      const res = await fetch(`/api/ledger/${id}`, {
-        method: 'DELETE',
-      });
-      if (res.ok) {
-        await fetchLedgerRecords();
-        if (editingLedgerId === id) {
-          handleCancelEditLedger();
-        }
-        showToast('会計データを削除しました');
-      } else {
+      if (!(await repo.deleteLedgerRecord(id))) {
         showToast('削除に失敗しました');
+        return;
       }
+      await fetchLedgerRecords();
+      if (editingLedgerId === id) {
+        handleCancelEditLedger();
+      }
+      showToast('会計データを削除しました');
     } catch (err) {
-      console.error(err);
-      showToast('通信エラーが発生しました');
+      showError(err, '削除に失敗しました');
     }
   };
 
@@ -489,7 +417,6 @@ export default function Home() {
       showToast('金額は1円以上を入力してください');
       return;
     }
-    showToast('保存中...', 0, true);
     try {
       const payload = {
         date: ledgerForm.date,
@@ -498,27 +425,19 @@ export default function Home() {
         income: ledgerForm.type === 'income' ? ledgerForm.amount : 0,
         expense: ledgerForm.type === 'expense' ? ledgerForm.amount : 0,
       };
-
-      const url = editingLedgerId ? `/api/ledger/${editingLedgerId}` : '/api/ledger';
-      const method = editingLedgerId ? 'PUT' : 'POST';
-
-      const res = await fetch(url, {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(editingLedgerId ? { id: editingLedgerId, ...payload } : payload),
-      });
-
-      if (res.ok) {
-        await fetchLedgerRecords();
-        handleCancelEditLedger();
-        showToast(editingLedgerId ? '会計データを更新しました！' : '会計データを保存しました！');
+      if (editingLedgerId) {
+        if (!(await repo.updateLedgerRecord(editingLedgerId, payload))) {
+          showToast('エラー: 対象の会計データが見つかりません');
+          return;
+        }
       } else {
-        const errData = await res.json();
-        showToast(`エラー: ${errData.error || '保存に失敗しました'}`);
+        await repo.addLedgerRecord(payload);
       }
+      await fetchLedgerRecords();
+      handleCancelEditLedger();
+      showToast(editingLedgerId ? '会計データを更新しました！' : '会計データを保存しました！');
     } catch (err) {
-      console.error(err);
-      showToast('通信エラーが発生しました');
+      showError(err, '保存に失敗しました');
     }
   };
 
@@ -528,51 +447,58 @@ export default function Home() {
       showToast('保護者が登録されていません。設定画面から登録してください。');
       return;
     }
-    showToast('保存中...', 0, true);
+    const facility = facilities.find((f) => f.name === formData.facilityName);
+    if (!facility) {
+      showToast('施設が登録されていません。設定画面から登録してください。');
+      return;
+    }
     try {
       const isEditing = !!editingReservationId;
-      const payload = isEditing
-        ? { id: editingReservationId, date: selectedDateStr, ...formData }
-        : { date: selectedDateStr, ...formData };
-      const res = await fetch('/api/records', {
-        method: isEditing ? 'PUT' : 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      if (res.ok) {
-        const savedRecord = await res.json();
-        if (isEditing) {
-          setReservations((prev) => prev.map((r) => r.id === editingReservationId ? savedRecord : r));
-        } else {
-          setReservations((prev) => [...prev, savedRecord]);
-        }
-        setIsFormOpen(false);
-        setEditingReservationId(null);
-        setFormData((prev) => {
-          const currentFacility = facilities.find((f) => f.name === prev.facilityName);
-          const defaultLightStart = currentFacility?.defaultLightStartTime || '';
-          const calculatedHours = calculateLightHours(prev.courtStartTime, prev.courtEndTime, defaultLightStart);
-          return {
-            ...prev,
-            // courtStartTime と courtEndTime は次回連続入力のためにクリアせず保持する
-            lightStartTime: defaultLightStart,
-            lightHours: calculatedHours,
-            memo: '',
-            feeType: (currentFacility && currentFacility.allowChildRate) ? '子供' : '大人',
-            settlementStatus: '未返金',
-            status: 'active',
-          };
-        });
-        await fetchLedgerRecords(); // 会計も再フェッチ
-        showToast(isEditing ? '予約を更新しました！' : '予約を保存しました！');
-      } else {
-        const errData = await res.json();
-        showToast(`エラー: ${errData.error || '保存に失敗しました'}`);
+      const input = {
+        date: selectedDateStr,
+        facilityId: facility.id,
+        reserverName: formData.reserverName,
+        courtStartTime: formData.courtStartTime,
+        courtEndTime: formData.courtEndTime,
+        lightHours: Number(formData.lightHours) || 0,
+        lightStartTime: formData.lightStartTime,
+        feeType: formData.feeType,
+        memo: formData.memo,
+        settlementStatus: formData.settlementStatus,
+        status: formData.status,
+      };
+      const savedRecord = isEditing
+        ? await repo.updateReservation(editingReservationId, input)
+        : await repo.addReservation(input);
+      if (!savedRecord) {
+        showToast('エラー: 対象の予約が見つかりません');
+        return;
       }
+      if (isEditing) {
+        setReservations((prev) => prev.map((r) => r.id === editingReservationId ? savedRecord : r));
+      } else {
+        setReservations((prev) => [...prev, savedRecord]);
+      }
+      setIsFormOpen(false);
+      setEditingReservationId(null);
+      setFormData((prev) => {
+        const currentFacility = facilities.find((f) => f.name === prev.facilityName);
+        const defaultLightStart = currentFacility?.defaultLightStartTime || '';
+        const calculatedHours = calculateLightHours(prev.courtStartTime, prev.courtEndTime, defaultLightStart);
+        return {
+          ...prev,
+          // courtStartTime と courtEndTime は次回連続入力のためにクリアせず保持する
+          lightStartTime: defaultLightStart,
+          lightHours: calculatedHours,
+          memo: '',
+          feeType: (currentFacility && currentFacility.allowChildRate) ? '子供' : '大人',
+          settlementStatus: '未返金',
+          status: 'active',
+        };
+      });
+      showToast(isEditing ? '予約を更新しました！' : '予約を保存しました！');
     } catch (err) {
-
-      console.error(err);
-      showToast('通信エラーが発生しました');
+      showError(err, '保存に失敗しました');
     }
   };
 
@@ -602,42 +528,17 @@ export default function Home() {
 
   // 予約の返金/支払ステータス変更ハンドラ
   const handleChangeSettlementStatus = async (id: string, nextStatus: SettlementStatus) => {
-    const targetReservation = reservations.find((r) => r.id === id);
-    const currentStatus = targetReservation?.settlementStatus || '未返金';
-
-    // 楽観的更新
-    setReservations((prev) => prev.map((r) => r.id === id ? { ...r, settlementStatus: nextStatus } : r));
-    if (selectedReservationAction && selectedReservationAction.id === id) {
-      setSelectedReservationAction((prev) => prev ? { ...prev, settlementStatus: nextStatus } : null);
-    }
-
-    showToast('ステータス更新中...', 0, true);
     try {
-      const res = await fetch(`/api/records/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ settlementStatus: nextStatus }),
-      });
-      if (res.ok) {
-        const updated = await res.json();
-        setReservations((prev) => prev.map((r) => r.id === id ? updated : r));
-        setSelectedReservationAction(null); // ステータス変更後にポップアップを閉じる
-        await fetchLedgerRecords(); // 会計データを再取得
-        showToast('ステータスを更新しました！');
-      } else {
-        setReservations((prev) => prev.map((r) => r.id === id ? { ...r, settlementStatus: currentStatus } : r));
-        if (selectedReservationAction && selectedReservationAction.id === id) {
-          setSelectedReservationAction((prev) => prev ? { ...prev, settlementStatus: currentStatus } : null);
-        }
+      const updated = await repo.updateSettlementStatus(id, nextStatus);
+      if (!updated) {
         showToast('ステータス更新に失敗しました');
+        return;
       }
+      setReservations((prev) => prev.map((r) => r.id === id ? updated : r));
+      setSelectedReservationAction(null); // ステータス変更後にポップアップを閉じる
+      showToast('ステータスを更新しました！');
     } catch (err) {
-      console.error(err);
-      setReservations((prev) => prev.map((r) => r.id === id ? { ...r, settlementStatus: currentStatus } : r));
-      if (selectedReservationAction && selectedReservationAction.id === id) {
-        setSelectedReservationAction((prev) => prev ? { ...prev, settlementStatus: currentStatus } : null);
-      }
-      showToast('通信エラーが発生しました');
+      showError(err, 'ステータス更新に失敗しました');
     }
   };
 
@@ -650,185 +551,200 @@ export default function Home() {
 
   const handleToggleCancel = async (id: string, currentCancelStatus: 'active' | 'cancelled') => {
     const nextCancelStatus = currentCancelStatus === 'active' ? 'cancelled' : 'active';
-    setReservations((prev) => prev.map((r) => r.id === id ? { ...r, status: nextCancelStatus } : r));
-    if (selectedReservationAction && selectedReservationAction.id === id) {
-      setSelectedReservationAction((prev) => prev ? { ...prev, status: nextCancelStatus } : null);
-    }
-    showToast('キャンセルステータス更新中...', 0, true);
     try {
-      const res = await fetch(`/api/records/${id}`, {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: nextCancelStatus }),
-      });
-      if (res.ok) {
-        const updated = await res.json();
-        setReservations((prev) => prev.map((r) => r.id === id ? updated : r));
-        if (selectedReservationAction && selectedReservationAction.id === id) {
-          setSelectedReservationAction(updated);
-        }
-        showToast(nextCancelStatus === 'cancelled' ? '予約をキャンセルしました' : '予約を復元しました');
-      } else {
-        setReservations((prev) => prev.map((r) => r.id === id ? { ...r, status: currentCancelStatus } : r));
-        if (selectedReservationAction && selectedReservationAction.id === id) {
-          setSelectedReservationAction((prev) => prev ? { ...prev, status: currentCancelStatus } : null);
-        }
+      const updated = await repo.updateCancelStatus(id, nextCancelStatus);
+      if (!updated) {
         showToast('キャンセル処理に失敗しました');
+        return;
       }
-    } catch (err) {
-      console.error(err);
-      setReservations((prev) => prev.map((r) => r.id === id ? { ...r, status: currentCancelStatus } : r));
+      setReservations((prev) => prev.map((r) => r.id === id ? updated : r));
       if (selectedReservationAction && selectedReservationAction.id === id) {
-        setSelectedReservationAction((prev) => prev ? { ...prev, status: currentCancelStatus } : null);
+        setSelectedReservationAction(updated);
       }
-      showToast('通信エラーが発生しました');
+      showToast(nextCancelStatus === 'cancelled' ? '予約をキャンセルしました' : '予約を復元しました');
+    } catch (err) {
+      showError(err, 'キャンセル処理に失敗しました');
     }
   };
 
   const handleToggleBulkStatus = async (reserverName: string, currentStatus: SettlementStatus) => {
     const isSettled = currentStatus === '精算済' || currentStatus === '返金済';
     const nextStatus: SettlementStatus = isSettled ? '未返金' : '返金済';
-    // 楽観的 UI アップデート（窓口精算は除外して書き換える）
-    setReservations((prev) =>
-      prev.map((r) =>
-        (r.date.startsWith(reportMonth) && r.reserverName === reserverName && r.settlementStatus !== '窓口精算')
-          ? { ...r, settlementStatus: nextStatus }
-          : r
-      )
-    );
-    showToast('一括更新中...', 0, true);
     try {
-      const res = await fetch('/api/summary', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          month: reportMonth,
-          reserverName,
-          settlementStatus: nextStatus,
-        }),
-      });
-      if (res.ok) {
-        await fetchReservations();
-        await fetchLedgerRecords(); // 会計データを再取得
-        showToast('一括返金ステータスを更新しました！');
-      } else {
-        await fetchReservations();
-        showToast('一括更新に失敗しました');
-      }
-    } catch (err) {
-      console.error(err);
+      await repo.updateSettlementByReserverMonth(reportMonth, reserverName, nextStatus);
       await fetchReservations();
-      showToast('通信エラーが発生しました');
+      showToast('一括返金ステータスを更新しました！');
+    } catch (err) {
+      showError(err, '一括更新に失敗しました');
     }
   };
 
   // 予約の削除処理
   const handleDeleteReservation = async (id: string) => {
-    if (!confirm('本当にこの予約を物理削除しますか？\nこの操作は取り消せません。')) return;
-    showToast('削除中...', 0, true);
+    if (!confirm('本当にこの予約を削除しますか？\nこの操作は取り消せません。')) return;
     try {
-      const res = await fetch(`/api/records/${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setReservations((prev) => prev.filter((r) => r.id !== id));
-        showToast('予約を物理削除しました');
-      } else {
-        const err = await res.json();
-        showToast(`エラー: ${err.error || '削除に失敗しました'}`);
+      if (!(await repo.deleteReservation(id))) {
+        showToast('エラー: 対象の予約が見つかりません');
+        return;
       }
+      setReservations((prev) => prev.filter((r) => r.id !== id));
+      showToast('予約を削除しました');
     } catch (err) {
-      console.error(err);
-      showToast('通信エラーが発生しました');
+      showError(err, '削除に失敗しました');
     }
   };
 
   const handleSubmitFacility = async (e: React.FormEvent) => {
     e.preventDefault();
-    showToast('保存中...', 0, true);
-    const method = isEditingFacility ? 'PUT' : 'POST';
     try {
-      const res = await fetch('/api/facilities', {
-        method,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(facilityForm),
-      });
-      if (res.ok) {
-        const saved = await res.json();
-        if (isEditingFacility) {
-          setFacilities((prev) => prev.map((f) => f.id === saved.id ? saved : f));
-          setIsEditingFacility(false);
-        } else {
-          setFacilities((prev) => [...prev, saved]);
-          if (!formData.facilityName) setFormData((prev) => ({ ...prev, facilityName: saved.name }));
+      const { id, ...input } = facilityForm;
+      const normalized = {
+        ...input,
+        adultRatePerHour: Number(input.adultRatePerHour) || 0,
+        childRatePerHour: Number(input.childRatePerHour) || 0,
+        lightRatePerHour: Number(input.lightRatePerHour) || 0,
+        defaultLightStartTime: input.defaultLightStartTime || '',
+      };
+      if (isEditingFacility) {
+        const saved = await repo.updateFacility(id, normalized);
+        if (!saved) {
+          showToast('エラー: 対象の施設が見つかりません');
+          return;
         }
-        setFacilityForm({ id: '', name: '', adultRatePerHour: 1000, childRatePerHour: 500, lightRatePerHour: 300, allowChildRate: true, defaultLightStartTime: '' });
-        showToast('施設設定を保存しました');
+        setFacilities((prev) => prev.map((f) => f.id === saved.id ? saved : f));
+        setIsEditingFacility(false);
+        // 施設名の変更を予約一覧の表示に反映する
+        await fetchReservations();
       } else {
-        const err = await res.json();
-        showToast(`エラー: ${err.error || '保存できませんでした'}`);
+        const saved = await repo.addFacility(normalized);
+        setFacilities((prev) => [...prev, saved]);
+        if (!formData.facilityName) setFormData((prev) => ({ ...prev, facilityName: saved.name }));
       }
+      setFacilityForm({ id: '', name: '', adultRatePerHour: 1000, childRatePerHour: 500, lightRatePerHour: 300, allowChildRate: true, defaultLightStartTime: '' });
+      showToast('施設設定を保存しました');
     } catch (err) {
-      console.error(err);
-      showToast('通信エラーが発生しました');
+      showError(err, '保存できませんでした');
     }
   };
 
   const handleDeleteFacility = async (id: string) => {
-    if (!confirm('本当にこの施設を削除しますか？')) return;
-    showToast('削除中...', 0, true);
+    if (!confirm('本当にこの施設を削除しますか？\n※登録済みの予約の金額・施設名はそのまま残ります。')) return;
     try {
-      const res = await fetch(`/api/facilities?id=${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setFacilities((prev) => prev.filter((f) => f.id !== id));
-        showToast('施設を削除しました');
-      } else {
+      if (!(await repo.deleteFacility(id))) {
         showToast('施設の削除に失敗しました');
+        return;
       }
+      setFacilities((prev) => prev.filter((f) => f.id !== id));
+      showToast('施設を削除しました');
     } catch (err) {
-      console.error(err);
-      showToast('通信エラーが発生しました');
+      showError(err, '施設の削除に失敗しました');
     }
   };
 
   const handleSubmitReserver = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!newReserverName.trim()) return;
-    showToast('登録中...', 0, true);
     try {
-      const res = await fetch('/api/reservers', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: newReserverName }),
-      });
-      if (res.ok) {
-        const saved = await res.json();
-        setReservers((prev) => [...prev, saved]);
-        setNewReserverName('');
-        if (!formData.reserverName) setFormData((prev) => ({ ...prev, reserverName: saved.name }));
-        showToast('保護者を登録しました');
-      } else {
-        const err = await res.json();
-        showToast(`エラー: ${err.error || '登録できませんでした'}`);
-      }
+      const saved = await repo.addReserver(newReserverName);
+      setReservers((prev) => [...prev, saved]);
+      setNewReserverName('');
+      if (!formData.reserverName) setFormData((prev) => ({ ...prev, reserverName: saved.name }));
+      showToast('保護者を登録しました');
     } catch (err) {
-      console.error(err);
-      showToast('通信エラーが発生しました');
+      showError(err, '登録できませんでした');
     }
   };
 
   const handleDeleteReserver = async (id: string) => {
     if (!confirm('本当にこの保護者を削除しますか？')) return;
-    showToast('削除中...', 0, true);
     try {
-      const res = await fetch(`/api/reservers?id=${id}`, { method: 'DELETE' });
-      if (res.ok) {
-        setReservers((prev) => prev.filter((r) => r.id !== id));
-        showToast('保護者を削除しました');
-      } else {
+      if (!(await repo.deleteReserver(id))) {
         showToast('保護者の削除に失敗しました');
+        return;
       }
+      setReservers((prev) => prev.filter((r) => r.id !== id));
+      showToast('保護者を削除しました');
     } catch (err) {
-      console.error(err);
-      showToast('通信エラーが発生しました');
+      showError(err, '保護者の削除に失敗しました');
+    }
+  };
+
+  // 日没表示設定の保存
+  const saveSunset = async (patch: Partial<SunsetSettings>, message: string) => {
+    try {
+      const saved = await repo.saveSunsetSettings(patch);
+      applySunsetSettings(saved);
+      setSunsetDataMap({});
+      requestedSunsetDatesRef.current.clear();
+      showToast(message);
+    } catch (err) {
+      showError(err, '設定の保存に失敗しました');
+    }
+  };
+
+  /* ---------------- バックアップ・引継ぎ ---------------- */
+
+  // バックアップを書き出す（JSON ファイルを端末にダウンロード）
+  const handleExportBackup = async () => {
+    try {
+      const data = await repo.exportAll();
+      const now = new Date();
+      downloadTextFile(backupFileName(now), JSON.stringify(createBackup(data, now), null, 2));
+      await repo.markExported();
+      showToast(`バックアップを書き出しました（${describeCounts(countData(data))}）`, 5000);
+    } catch (err) {
+      showError(err, 'バックアップの書き出しに失敗しました');
+    }
+  };
+
+  /** 読み込み前に確認し、端末内の全データを置き換える */
+  const replaceAllData = async (data: AppData, sourceLabel: string, warnings: string[] = []) => {
+    const hasData = await repo.hasAnyData();
+    const lines = [
+      `${sourceLabel}を読み込みます。`,
+      '',
+      describeCounts(countData(data)),
+      ...(warnings.length > 0 ? ['', '【注意】', ...warnings.slice(0, 10), ...(warnings.length > 10 ? [`ほか ${warnings.length - 10}件`] : [])] : []),
+      '',
+      hasData
+        ? 'この端末に今あるデータはすべて置き換わります。先に「バックアップを書き出す」で今のデータを保存しておくことをおすすめします。続けますか？'
+        : '続けますか？',
+    ];
+    if (!confirm(lines.join('\n'))) return;
+    await repo.replaceAll(data);
+    setSunsetDataMap({});
+    requestedSunsetDatesRef.current.clear();
+    setFormData((prev) => ({ ...prev, facilityName: '', reserverName: '' }));
+    await loadAll();
+    showToast('データを読み込みました', 4000);
+  };
+
+  // バックアップファイルを読み込む
+  const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    try {
+      const backup = parseBackup(await file.text());
+      const when = backup.exportedAt ? new Date(backup.exportedAt).toLocaleString('ja-JP') : '日時不明';
+      await replaceAllData(backup.data, `バックアップ（${when} 書き出し）`);
+    } catch (err) {
+      showError(err, 'バックアップの読み込みに失敗しました');
+    }
+  };
+
+  // 旧版（Google スプレッドシート）の CSV を取り込む
+  const handleImportSheetsCsv = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    e.target.value = '';
+    if (files.length === 0) return;
+    try {
+      const sources = await Promise.all(files.map(async (f) => ({ fileName: f.name, text: await f.text() })));
+      const result = importFromSheetsCsv(sources);
+      const label = `スプレッドシートの CSV（${result.detected.map((d) => SHEET_LABELS[d.kind]).join('、')}）`;
+      await replaceAllData(result.data, label, result.warnings);
+    } catch (err) {
+      showError(err, 'CSV の取り込みに失敗しました');
     }
   };
 
@@ -878,23 +794,11 @@ export default function Home() {
     setOpenAccordions((prev) => ({ ...prev, [key]: !prev[key] }));
   };
 
-  // カレンダー構築
-  const getDaysInMonth = (date: Date) => {
-    const year = date.getFullYear();
-    const month = date.getMonth();
-    const firstDay = new Date(year, month, 1);
-    const lastDay = new Date(year, month + 1, 0);
-    const days: Date[] = [];
-
-    for (let i = firstDay.getDay(); i > 0; i--) days.push(new Date(year, month, 1 - i));
-    for (let i = 1; i <= lastDay.getDate(); i++) days.push(new Date(year, month, i));
-    const remaining = 42 - days.length;
-    for (let i = 1; i <= remaining; i++) days.push(new Date(year, month + 1, i));
-    return days;
-  };
-
   const changeMonth = (offset: number) => {
-    setCurrentDate(new Date(currentDate.getFullYear(), currentDate.getMonth() + offset, 1));
+    const next = new Date(currentDate.getFullYear(), currentDate.getMonth() + offset, 1);
+    setCurrentDate(next);
+    // カレンダーの月と集計レポートの対象月を連動させる
+    setReportMonth(toLocalDateStr(next).slice(0, 7));
   };
 
   const getReservationsForDate = (dateStr: string) => reservations.filter((r) => r.date === dateStr);
@@ -972,8 +876,8 @@ export default function Home() {
     return `${type === '大人' ? '大人' : '子供'}料金 (${rate.toLocaleString()}円/時)`;
   };
 
-  // 認証のローディング中
-  if (isAuthChecking) {
+  // 端末内データの読み込み中
+  if (!isDataLoaded) {
     return (
       <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'center', justifyContent: 'center', backgroundColor: 'var(--bg-main)' }}>
         <div className="spinner"></div>
@@ -981,92 +885,29 @@ export default function Home() {
     );
   }
 
-  // 簡易ログイン画面
-  if (!isLoggedIn) {
-    return (
-      <main className="container" style={{ display: 'flex', minHeight: '80vh', alignItems: 'center', justifyContent: 'center' }}>
-        <div className="card" style={{ width: '100%', maxWidth: '400px', padding: '2rem' }}>
-          <header className="app-header" style={{ padding: '0 0 1.5rem 0', marginBottom: 0 }}>
-            <h1 className="app-title">Tennis Nighter</h1>
-            <p className="app-subtitle">テニス部ナイター費精算管理システム</p>
-          </header>
+  const needsBackupReminder = shouldRemindBackup(backupMeta);
 
-          <form onSubmit={handleLogin}>
-            <h3 style={{ marginBottom: '1.25rem', fontSize: '1.1rem', textAlign: 'center', color: 'var(--color-secondary)' }}>
-              ログイン
-            </h3>
-
-            {loginError && (
-              <div style={{
-                background: 'rgba(244, 63, 94, 0.15)',
-                border: '1px solid var(--color-accent)',
-                color: 'var(--color-text-main)',
-                fontSize: '0.875rem',
-                padding: '0.75rem',
-                borderRadius: '0.5rem',
-                marginBottom: '1rem',
-                textAlign: 'center'
-              }}>
-                {loginError}
-              </div>
-            )}
-
-            <div className="form-group">
-              <label className="form-label">ユーザーID</label>
-              <input
-                type="text"
-                className="form-input"
-                required
-                placeholder="User ID"
-                value={loginId}
-                onChange={(e) => setLoginId(e.target.value)}
-              />
-            </div>
-
-            <div className="form-group">
-              <label className="form-label">パスワード</label>
-              <input
-                type="password"
-                className="form-input"
-                required
-                placeholder="Password"
-                value={loginPassword}
-                onChange={(e) => setLoginPassword(e.target.value)}
-              />
-            </div>
-
-            <button type="submit" className="btn btn-primary" style={{ marginTop: '1.5rem' }} disabled={loginLoading}>
-              {loginLoading ? 'ログイン中...' : 'ログイン'}
-            </button>
-          </form>
-        </div>
-      </main>
-    );
-  }
-
-  // ログイン後のメイン画面
   return (
     <main className="container">
-      <header className="app-header" style={{ position: 'relative' }}>
-        <button
-          className="btn btn-secondary"
-          style={{
-            position: 'absolute',
-            top: '5px',
-            right: '0',
-            width: 'auto',
-            padding: '4px 10px',
-            fontSize: '0.75rem',
-            borderColor: 'rgba(255,255,255,0.15)',
-            background: 'rgba(255,255,255,0.03)'
-          }}
-          onClick={handleLogout}
-        >
-          ログアウト
-        </button>
+      <header className="app-header">
         <h1 className="app-title">Tennis Nighter</h1>
         <p className="app-subtitle">テニス部ナイター費精算管理システム</p>
       </header>
+
+      {/* バックアップの催促 */}
+      {needsBackupReminder && (
+        <div className="card" style={{ borderColor: 'rgba(245, 158, 11, 0.5)', background: 'rgba(245, 158, 11, 0.08)', padding: '0.9rem 1rem' }}>
+          <p style={{ fontSize: '0.85rem', margin: 0, lineHeight: 1.5 }}>
+            {backupMeta.lastExportedAt
+              ? `最後のバックアップから${BACKUP_REMINDER_DAYS}日以上たっています。`
+              : 'まだバックアップを書き出していません。'}
+            データはこの端末の中にだけ保存されています。機種変更や端末の故障に備えて、バックアップを書き出してください。
+          </p>
+          <button className="btn btn-primary" style={{ marginTop: '0.75rem', padding: '8px 12px', fontSize: '0.85rem' }} onClick={handleExportBackup}>
+            今すぐバックアップを書き出す
+          </button>
+        </div>
+      )}
 
       {/* タブナビゲーション */}
       <nav className="tab-container">
@@ -2380,6 +2221,51 @@ export default function Home() {
       {/* ─── 設定タブ ─── */}
       {activeTab === 'settings' && (
         <section>
+          {/* データの保存・バックアップ・引継ぎ */}
+          <div className="card">
+            <h3 style={{ marginBottom: '0.5rem', color: 'var(--color-secondary)' }}>💾 データのバックアップ・引継ぎ</h3>
+            <p style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginBottom: '1rem', lineHeight: 1.6 }}>
+              データはすべてこの端末（このブラウザ）の中にだけ保存され、サーバーには送られません。
+              機種変更・端末の故障・ブラウザのデータ削除に備えて、定期的にバックアップを書き出してください。
+              担当を引き継ぐときは、書き出したファイルを次の担当者に渡し、次の担当者が「バックアップを読み込む」で取り込みます。
+            </p>
+
+            <div style={{ fontSize: '0.8rem', marginBottom: '1rem', lineHeight: 1.7 }}>
+              <div>最後のバックアップ: {backupMeta.lastExportedAt ? new Date(backupMeta.lastExportedAt).toLocaleString('ja-JP') : 'まだありません'}</div>
+              <div>最後のデータ変更: {backupMeta.lastModifiedAt ? new Date(backupMeta.lastModifiedAt).toLocaleString('ja-JP') : 'まだありません'}</div>
+              <div>
+                ブラウザによる自動削除の防止:{' '}
+                {storagePersisted === true ? '有効' : storagePersisted === false ? '無効（ホーム画面に追加すると有効になりやすくなります）' : 'このブラウザでは確認できません'}
+              </div>
+            </div>
+
+            <button className="btn btn-primary" style={{ marginBottom: '0.75rem' }} onClick={handleExportBackup}>
+              バックアップを書き出す
+            </button>
+
+            <label className="btn btn-secondary" style={{ display: 'block', textAlign: 'center', cursor: 'pointer', marginBottom: '1.25rem' }}>
+              バックアップを読み込む
+              <input type="file" accept="application/json,.json" style={{ display: 'none' }} onChange={handleImportBackup} />
+            </label>
+
+            <details style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)' }}>
+              <summary style={{ cursor: 'pointer', color: 'var(--color-text-main)' }}>旧版（Googleスプレッドシート）のデータを取り込む</summary>
+              <div style={{ marginTop: '0.75rem', lineHeight: 1.7 }}>
+                <p style={{ margin: '0 0 0.5rem' }}>
+                  スプレッドシートは読み取るだけで、変更はしません。
+                </p>
+                <ol style={{ margin: '0 0 0.75rem', paddingLeft: '1.25rem' }}>
+                  <li>スプレッドシートを開き、シート（records / facilities / reservers / ledger / categories / settings）ごとに「ファイル → ダウンロード → カンマ区切り形式（.csv）」で保存します。</li>
+                  <li>下のボタンから、保存した CSV ファイルをまとめて選びます（ファイル名にシート名が入っていれば自動で判定します）。</li>
+                </ol>
+                <label className="btn btn-secondary" style={{ display: 'block', textAlign: 'center', cursor: 'pointer' }}>
+                  CSV ファイルを選んで取り込む
+                  <input type="file" accept="text/csv,.csv" multiple style={{ display: 'none' }} onChange={handleImportSheetsCsv} />
+                </label>
+              </div>
+            </details>
+          </div>
+
           <div className="card">
             <h3 style={{ marginBottom: '1.25rem', color: 'var(--color-secondary)' }}>コート料金設定</h3>
 
@@ -2580,42 +2466,24 @@ export default function Home() {
           <div className="card">
             <h3 style={{ marginBottom: '0.5rem', color: 'var(--color-secondary)' }}>🌅 日没・薄明時刻表示設定</h3>
             <p style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginBottom: '1.25rem' }}>
-              カレンダー上に表示する日没・薄明時刻のON/OFFや基準位置、表示基準を設定します。設定はすべてGoogleスプレッドシートに自動保存されます。
+              カレンダー上に表示する日没・薄明時刻のON/OFFや基準位置、表示基準を設定します。設定はこの端末に保存されます。
             </p>
 
             <form onSubmit={async (e) => {
               e.preventDefault();
-              showToast('日没設定を保存中...', 0, true);
-              try {
-                const lat = parseFloat(sunsetForm.latitude);
-                const lng = parseFloat(sunsetForm.longitude);
-                if (isNaN(lat) || isNaN(lng)) {
-                  showToast('緯度・経度は正しい数値で入力してください');
-                  return;
-                }
-                const res = await fetch('/api/sunset-settings', {
-                  method: 'POST',
-                  headers: { 'Content-Type': 'application/json' },
-                  body: JSON.stringify({
-                    showOnCalendar: sunsetForm.showOnCalendar,
-                    locationName: sunsetForm.locationName,
-                    latitude: lat,
-                    longitude: lng,
-                    twilightType: sunsetForm.twilightType,
-                  }),
-                });
-                if (res.ok) {
-                  const saved = await res.json();
-                  setSunsetSettings(saved);
-                  setSunsetDataMap({});
-                  showToast('日没設定を保存しました（Googleスプレッドシートに反映）');
-                } else {
-                  showToast('設定の保存に失敗しました');
-                }
-              } catch (err) {
-                console.error(err);
-                showToast('通信エラーが発生しました');
+              const lat = parseFloat(sunsetForm.latitude);
+              const lng = parseFloat(sunsetForm.longitude);
+              if (isNaN(lat) || isNaN(lng) || lat < -90 || lat > 90 || lng < -180 || lng > 180) {
+                showToast('緯度・経度は正しい数値で入力してください');
+                return;
               }
+              await saveSunset({
+                showOnCalendar: sunsetForm.showOnCalendar,
+                locationName: sunsetForm.locationName,
+                latitude: lat,
+                longitude: lng,
+                twilightType: sunsetForm.twilightType,
+              }, '日没設定を保存しました');
             }}>
               {/* 日没表示ON/OFFスイッチ */}
               <div className="form-group" style={{ background: 'rgba(255, 255, 255, 0.03)', padding: '1rem', borderRadius: '0.75rem', border: '1px solid rgba(255, 255, 255, 0.08)', marginBottom: '1.25rem' }}>
@@ -2636,25 +2504,10 @@ export default function Home() {
                         onChange={async (e) => {
                           const nextVal = e.target.checked;
                           setSunsetForm((prev) => ({ ...prev, showOnCalendar: nextVal }));
-                          setSunsetSettings((prev) => ({ ...prev, showOnCalendar: nextVal }));
-                          try {
-                            const lat = parseFloat(sunsetForm.latitude);
-                            const lng = parseFloat(sunsetForm.longitude);
-                            await fetch('/api/sunset-settings', {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({
-                                showOnCalendar: nextVal,
-                                locationName: sunsetForm.locationName,
-                                latitude: isNaN(lat) ? 33.54 : lat,
-                                longitude: isNaN(lng) ? 130.395 : lng,
-                                twilightType: sunsetForm.twilightType,
-                              }),
-                            });
-                            showToast(nextVal ? '日没時刻の表示をONにしました' : '日没時刻の表示をOFFにしました');
-                          } catch (err) {
-                            console.error(err);
-                          }
+                          await saveSunset(
+                            { showOnCalendar: nextVal },
+                            nextVal ? '日没時刻の表示をONにしました' : '日没時刻の表示をOFFにしました'
+                          );
                         }}
                       />
                       <span className="slider"></span>
@@ -2707,7 +2560,7 @@ export default function Home() {
                 <select
                   className="form-select"
                   value={sunsetForm.twilightType}
-                  onChange={(e) => setSunsetForm((prev) => ({ ...prev, twilightType: e.target.value as any }))}
+                  onChange={(e) => setSunsetForm((prev) => ({ ...prev, twilightType: e.target.value as SunsetSettings['twilightType'] }))}
                 >
                   <option value="civil">市民薄明終了時刻（屋外運動で暗さを感じ始める目安 / おすすめ）</option>
                   <option value="sunset">日の入り時刻（太陽が地平線下に隠れる時刻）</option>

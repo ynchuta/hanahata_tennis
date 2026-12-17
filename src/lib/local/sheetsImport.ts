@@ -179,6 +179,13 @@ export function importFromSheetsCsv(sources: CsvSource[], now: Date = new Date()
     warnings.push(`精算ステータスが読み取れない予約が ${unknownStatus}件あり、「未返金」として取り込みました`);
   }
 
+  // 保護者のファイルが無い場合は、予約に出てくる名前から保護者一覧を作る
+  if (!byKind.has('reservers') && data.reservations.length > 0) {
+    const names = Array.from(new Set(data.reservations.map((r) => r.reserverName).filter(Boolean)));
+    data.reservers = names.map((name) => ({ id: newId(), name, createdAt: nowIso }));
+    warnings.push(`保護者（reservers）のファイルが無いため、予約に出てくる ${names.length}名を保護者として登録します`);
+  }
+
   // 会計（残高は取り込み後に再計算する）
   data.ledger = (byKind.get('ledger') ?? []).flatMap((r, i): StoredLedgerRecord[] => {
     const date = normalizeDate(cell(r, 1));

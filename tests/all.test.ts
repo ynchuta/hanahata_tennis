@@ -342,6 +342,14 @@ describe('テニス部ナイター費精算管理システム テストスイー
       assert.strictEqual(d.sunsetSettings.twilightType, 'sunset');
     });
 
+    test('保護者のファイルが無い場合は予約の名前から保護者を作る', () => {
+      const result = importFromSheetsCsv([
+        { fileName: 'x - facilities.csv', text: 'h\nf1,a,1000,500,300,TRUE,\n' },
+        { fileName: 'x - records.csv', text: 'h\nr1,2026-06-01,f1,田中,18:00,19:00,,0,大人,,,,未返金,,active,\nr2,2026-06-02,f1,田中,18:00,19:00,,0,大人,,,,未返金,,active,\n' },
+      ]);
+      assert.deepStrictEqual(result.data.reservers.map((r) => r.name), ['田中']);
+    });
+
     test('予約も会計も無い場合や、判定できないファイルはエラーにする', () => {
       assert.throws(() => importFromSheetsCsv([{ fileName: 'x - facilities.csv', text: 'h\nf1,a,1,1,1,TRUE,\n' }]), SheetsImportError);
       assert.throws(() => importFromSheetsCsv([{ fileName: '無題.csv', text: 'a,b,c\n1,2,3\n' }]), SheetsImportError);

@@ -117,10 +117,24 @@ export function buildStoredReservation(
  * 1人の担当者が1台の端末で使う前提で、各データをまとめて読み書きする。
  */
 export class LocalRepository {
+  private listeners = new Set<(meta: AppMeta) => void>();
+
   constructor(
     private readonly store: KeyValueStore,
     private readonly now: () => Date = () => new Date()
   ) {}
+
+  /** データやバックアップ日時が変わったときに呼ばれる関数を登録する。戻り値で登録解除 */
+  subscribe(listener: (meta: AppMeta) => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notify(meta: AppMeta) {
+    for (const l of this.listeners) l(meta);
+  }
 
   private nowIso() {
     return this.now().toISOString();
@@ -133,12 +147,13 @@ export class LocalRepository {
 
   /** データを書き込み、同時に「最終更新日時」を記録する */
   private async write(entries: Partial<Record<keyof AppData, unknown>>) {
-    const meta = await this.getMeta();
+    const meta: AppMeta = { ...(await this.getMeta()), lastModifiedAt: this.nowIso() };
     await this.store.setMany({
       ...entries,
       [STORE_KEYS.schemaVersion]: SCHEMA_VERSION,
-      [STORE_KEYS.meta]: { ...meta, lastModifiedAt: this.nowIso() } satisfies AppMeta,
+      [STORE_KEYS.meta]: meta,
     });
+    this.notify(meta);
   }
 
   /* ---------------- メタ情報 ---------------- */
@@ -150,6 +165,7 @@ export class LocalRepository {
   async markExported(): Promise<AppMeta> {
     const meta = { ...(await this.getMeta()), lastExportedAt: this.nowIso() };
     await this.store.setMany({ [STORE_KEYS.meta]: meta });
+    this.notify(meta);
     return meta;
   }
 
