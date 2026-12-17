@@ -381,3 +381,36 @@ describe('テニス部ナイター費精算管理システム テストスイー
     });
   });
 });
+
+describe('画面表示用ヘルパーの検証', async () => {
+  const { formatDateJa, formatDateShort } = await import('../src/lib/time');
+  const { summarizeMonth } = await import('../src/lib/report');
+
+  test('日付を「12月17日(木)」「6/8(月)」形式で表示する', () => {
+    assert.strictEqual(formatDateJa('2026-12-17'), '12月17日(木)');
+    assert.strictEqual(formatDateShort('2026-06-08'), '6/8(月)');
+    assert.strictEqual(formatDateJa('不正'), '不正');
+  });
+
+  test('月の合計（キャンセル除外・窓口精算は別集計）', () => {
+    const base = {
+      facilityName: 'x', courtStartTime: '18:00', courtEndTime: '19:00', lightHours: 0, feeType: '大人' as const,
+      courtFee: 0, lightFee: 0, memo: '', createdAt: '', date: '2026-06-01',
+    };
+    const summary = summarizeMonth([
+      {
+        reserverName: 'A', totalAmount: 0, settlementStatus: '未返金',
+        reservations: [
+          { ...base, id: '1', reserverName: 'A', totalFee: 1000, settlementStatus: '未返金', status: 'active' },
+          { ...base, id: '2', reserverName: 'A', totalFee: 500, settlementStatus: '窓口精算', status: 'active' },
+          { ...base, id: '3', reserverName: 'A', totalFee: 700, settlementStatus: '未返金', status: 'cancelled' },
+        ],
+      },
+      {
+        reserverName: 'B', totalAmount: 0, settlementStatus: '返金済',
+        reservations: [{ ...base, id: '4', reserverName: 'B', totalFee: 800, settlementStatus: '返金済', status: 'active' }],
+      },
+    ]);
+    assert.deepStrictEqual(summary, { refundTotal: 1800, unpaidTotal: 1000, unpaidPeople: 1, counterTotal: 500, activeCount: 3 });
+  });
+});

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Facility, Reservation, MonthlyReportRow, FeeType, SettlementStatus, LedgerRecord, LedgerCategory } from '@/types';
+import { summarizeMonth } from '@/lib/report';
 import { calculateFees } from '@/lib/calculator';
 import { formatDateJa, formatDateShort } from '@/lib/time';
 
@@ -316,6 +317,9 @@ export default function Home() {
       });
     }
   }, [reportMonth, reservations, isLoggedIn, fetchReport]);
+
+  // レポートの月合計（画面表示用。集計結果から計算するだけでデータは変更しない）
+  const monthSummary = useMemo(() => summarizeMonth(report), [report]);
 
   // 予約シートを開いている間は背面のスクロールを止める
   useEffect(() => {
@@ -941,6 +945,16 @@ export default function Home() {
     const remaining = 42 - days.length;
     for (let i = 1; i <= remaining; i++) days.push(new Date(year, month + 1, i));
     return days;
+  };
+
+  const changeReportMonth = (offset: number) => {
+    const [y, m] = reportMonth.split('-').map(Number);
+    setReportMonth(toLocalDateStr(new Date(y, m - 1 + offset, 1)).slice(0, 7));
+  };
+
+  const formatMonthJa = (ym: string) => {
+    const [y, m] = ym.split('-').map(Number);
+    return `${y}年 ${m}月`;
   };
 
   const changeMonth = (offset: number) => {
@@ -2320,9 +2334,39 @@ export default function Home() {
       {activeTab === 'report' && (
         <section>
           <div className="card">
-            <div className="form-group" style={{ marginBottom: '1.5rem' }}>
-              <label className="form-label">対象年月を選択</label>
-              <input type="month" className="form-input" value={reportMonth} onChange={(e) => setReportMonth(e.target.value)} />
+            <div className="calendar-header" style={{ marginBottom: '1rem' }}>
+              <button className="calendar-nav-btn" onClick={() => changeReportMonth(-1)}>&lt; 前月</button>
+              <label style={{ position: 'relative', cursor: 'pointer' }}>
+                <span className="calendar-month-title">{formatMonthJa(reportMonth)}</span>
+                <input
+                  type="month"
+                  aria-label="対象年月を選択"
+                  value={reportMonth}
+                  onChange={(e) => e.target.value && setReportMonth(e.target.value)}
+                  style={{ position: 'absolute', inset: 0, opacity: 0, cursor: 'pointer' }}
+                />
+              </label>
+              <button className="calendar-nav-btn" onClick={() => changeReportMonth(1)}>翌月 &gt;</button>
+            </div>
+
+            {/* 月の合計 */}
+            <div className="report-summary">
+              <div>
+                <div className="report-summary-label">立替合計</div>
+                <div className="report-summary-value">{monthSummary.refundTotal.toLocaleString()}円</div>
+              </div>
+              <div>
+                <div className="report-summary-label">未返金</div>
+                <div className="report-summary-value" style={{ color: monthSummary.unpaidTotal > 0 ? 'var(--color-accent)' : 'var(--color-success)' }}>
+                  {monthSummary.unpaidTotal.toLocaleString()}円
+                </div>
+                <div className="report-summary-sub">{monthSummary.unpaidPeople > 0 ? `${monthSummary.unpaidPeople}人` : 'なし'}</div>
+              </div>
+              <div>
+                <div className="report-summary-label">窓口精算</div>
+                <div className="report-summary-value" style={{ color: 'var(--color-text-main)' }}>{monthSummary.counterTotal.toLocaleString()}円</div>
+                <div className="report-summary-sub">予約 {monthSummary.activeCount}件</div>
+              </div>
             </div>
 
             {report.length === 0 ? (
