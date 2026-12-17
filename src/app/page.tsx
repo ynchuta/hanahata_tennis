@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Facility, Reservation, MonthlyReportRow, FeeType, SettlementStatus, LedgerRecord, LedgerCategory } from '@/types';
+import { calculateFees } from '@/lib/calculator';
+import { formatDateJa, formatDateShort } from '@/lib/time';
 
 
 interface Reserver {
@@ -314,6 +316,14 @@ export default function Home() {
       });
     }
   }, [reportMonth, reservations, isLoggedIn, fetchReport]);
+
+  // 予約シートを開いている間は背面のスクロールを止める
+  useEffect(() => {
+    if (!isFormOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [isFormOpen]);
 
   // ログイン処理
   const handleLogin = async (e: React.FormEvent) => {
@@ -999,6 +1009,15 @@ export default function Home() {
   };
   const currentDayReservations = getReservationsForDate(selectedDateStr);
   const selectedFacilityObj = facilities.find((f) => f.name === formData.facilityName);
+  const feePreview = selectedFacilityObj
+    ? calculateFees({
+        facility: selectedFacilityObj,
+        feeType: formData.feeType,
+        courtStartTime: formData.courtStartTime,
+        courtEndTime: formData.courtEndTime,
+        lightHours: Number(formData.lightHours) || 0,
+      })
+    : null;
 
   // 照明利用時間の選択肢（0〜6時間, 1時間刻み）
   const lightHoursOptions = Array.from({ length: 7 }, (_, i) => i);
@@ -1273,190 +1292,225 @@ export default function Home() {
               </button>
             </div>
 
-            {/* 予約入力フォーム（モーダル／インライン） */}
+            {/* 予約入力フォーム（画面下からせり上がるシート） */}
             {isFormOpen && (
-              <form onSubmit={handleSubmitReservation} style={{ marginBottom: '2rem', borderBottom: '1px solid var(--border-color)', paddingBottom: '1.5rem' }}>
-                <h4 style={{ marginBottom: '1rem', fontSize: '1rem', color: 'var(--color-primary)' }}>
-                  {editingReservationId ? '予約内容を編集' : '新規予約を登録'}
-                </h4>
-
-                {/* 利用施設 */}
-                <div className="form-group">
-                  <label className="form-label">利用施設</label>
-                  <select
-                    className="form-select"
-                    required
-                    value={formData.facilityName}
-                    onChange={(e) => {
-                      const fac = facilities.find((f) => f.name === e.target.value);
-                      setFormData((prev) => {
-                        const calculatedHours = calculateLightHours(prev.courtStartTime, prev.courtEndTime, fac?.defaultLightStartTime || '');
-                        return {
-                          ...prev,
-                          facilityName: e.target.value,
-                          feeType: fac && !fac.allowChildRate ? '大人' : prev.feeType,
-                          lightStartTime: fac?.defaultLightStartTime || '',
-                          lightHours: calculatedHours,
-                        };
-                      });
-                    }}
-                  >
-                    {facilities.map((f) => <option key={f.id} value={f.name}>{f.name}</option>)}
-                  </select>
-                </div>
-
-                {/* 保護者名 */}
-                <div className="form-group">
-                  <label className="form-label">保護者名 (予約者)</label>
-                  {reservers.length === 0 ? (
-                    <p style={{ color: 'var(--color-accent)', fontSize: '0.875rem', padding: '0.5rem 0' }}>
-                      ※保護者が登録されていません。「設定」タブから登録してください。
-                    </p>
-                  ) : (
-                    <select className="form-select" required value={formData.reserverName} onChange={(e) => setFormData((prev) => ({ ...prev, reserverName: e.target.value }))}>
-                      <option value="" disabled>保護者を選択してください</option>
-                      {sortedReservers.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
-                    </select>
-                  )}
-                </div>
-
-                {/* 料金種別 */}
-                <div className="form-group">
-                  <label className="form-label">料金種別</label>
-                  <select
-                    className="form-select"
-                    value={formData.feeType}
-                    disabled={selectedFacilityObj ? !selectedFacilityObj.allowChildRate : false}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, feeType: e.target.value as FeeType }))}
-                  >
-                    <option value="大人">{getFeeTypeLabel('大人')}</option>
-                    {selectedFacilityObj?.allowChildRate && (
-                      <option value="子供">{getFeeTypeLabel('子供')}</option>
-                    )}
-                  </select>
-                  {selectedFacilityObj && !selectedFacilityObj.allowChildRate && (
-                    <p className="help-text">※選択した施設は大人料金のみ適用可能です。</p>
-                  )}
-                </div>
-
-                {/* 支払方法 / 返金ステータス */}
-                <div className="form-group">
-                  <label className="form-label">支払方法 / 返金ステータス</label>
-                  <select
-                    className="form-select"
-                    value={formData.settlementStatus}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, settlementStatus: e.target.value as SettlementStatus }))}
-                  >
-                    <option value="未返金">立替払い（未返金）</option>
-                    <option value="返金済">立替払い（返金済）</option>
-                    <option value="窓口精算">窓口精算</option>
-                  </select>
-                  <p className="help-text">
-                    {formData.settlementStatus === '窓口精算'
-                      ? '※窓口精算の予約は、保護者別の立替・返金額集計から除外されます。'
-                      : '※立替払いの予約は、保護者別の立替・返金額集計の対象となります。'}
-                  </p>
-                </div>
-
-                {/* コート利用時間 */}
-                <div className="form-row">
-                  <div className="form-group">
-                    <label className="form-label">コート利用開始</label>
-                    <input
-                      type="time"
-                      className="form-input"
-                      required
-                      value={formData.courtStartTime}
-                      onChange={(e) => {
-                        const start = e.target.value;
-                        setFormData((prev) => {
-                          const calculatedHours = calculateLightHours(start, prev.courtEndTime, prev.lightStartTime);
-                          return { ...prev, courtStartTime: start, lightHours: calculatedHours };
-                        });
-                      }}
-                    />
+              <div className="sheet-backdrop" onClick={() => setIsFormOpen(false)}>
+                <form className="sheet" onSubmit={handleSubmitReservation} onClick={(e) => e.stopPropagation()}>
+                  <div className="sheet-header">
+                    <div>
+                      <h4 style={{ fontSize: '1rem', color: 'var(--color-primary)' }}>
+                        {editingReservationId ? '予約内容を編集' : '新規予約を登録'}
+                      </h4>
+                      <p style={{ fontSize: '0.85rem', color: 'var(--color-text-muted)', marginTop: '0.15rem' }}>{formatDateJa(selectedDateStr)}</p>
+                    </div>
+                    <button type="button" className="sheet-close" aria-label="閉じる" onClick={() => setIsFormOpen(false)}>✕</button>
                   </div>
-                  <div className="form-group">
-                    <label className="form-label">コート利用終了</label>
-                    <input
-                      type="time"
-                      className="form-input"
-                      required
-                      value={formData.courtEndTime}
-                      onChange={(e) => {
-                        const end = e.target.value;
-                        setFormData((prev) => {
-                          const calculatedHours = calculateLightHours(prev.courtStartTime, end, prev.lightStartTime);
-                          return { ...prev, courtEndTime: end, lightHours: calculatedHours };
-                        });
-                      }}
-                    />
-                  </div>
-                </div>
 
-                {/* 照明利用開始時間 */}
-                <div className="form-row">
-                  <div className="form-group">
-                    <label className="form-label">
-                      照明利用開始時間 (任意)
-                    </label>
-                    <input
-                      type="time"
-                      className="form-input"
-                      value={formData.lightStartTime}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        setFormData((prev) => {
-                          const calculatedHours = calculateLightHours(prev.courtStartTime, prev.courtEndTime, val);
-                          return { ...prev, lightStartTime: val, lightHours: calculatedHours };
-                        });
-                      }}
-                    />
-                    <p className="help-text" style={{ fontSize: '0.75rem', marginTop: '0.25rem', color: 'var(--color-text-muted)' }}>
-                      ※コート終了時間までの照明時間が自動計算されます
-                    </p>
-                  </div>
-                  <div className="form-group">
-                    <label className="form-label">
-                      照明利用時間 (時間単位)
-                      {selectedFacilityObj && selectedFacilityObj.lightRatePerHour > 0 && (
-                        <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginLeft: '0.5rem', fontWeight: 400 }}>
-                          ({selectedFacilityObj.lightRatePerHour.toLocaleString()}円/時)
-                        </span>
+                  <div className="sheet-body">
+                    {/* 保護者名 */}
+                    <div className="form-group">
+                      <label className="form-label">保護者名 (予約者)</label>
+                      {reservers.length === 0 ? (
+                        <p style={{ color: 'var(--color-accent)', fontSize: '0.875rem', padding: '0.5rem 0' }}>
+                          ※保護者が登録されていません。「設定」タブから登録してください。
+                        </p>
+                      ) : (
+                        <select className="form-select" required value={formData.reserverName} onChange={(e) => setFormData((prev) => ({ ...prev, reserverName: e.target.value }))}>
+                          <option value="" disabled>保護者を選択してください</option>
+                          {sortedReservers.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
+                        </select>
                       )}
-                    </label>
-                    <input
-                      type="number"
-                      step="1"
-                      min="0"
-                      className="form-input"
-                      value={formData.lightHours}
-                      onChange={(e) => setFormData((prev) => ({ ...prev, lightHours: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
-                    />
+                    </div>
+
+                    {/* 利用施設 */}
+                    <div className="form-group">
+                      <label className="form-label">利用施設</label>
+                      <select
+                        className="form-select"
+                        required
+                        value={formData.facilityName}
+                        onChange={(e) => {
+                          const fac = facilities.find((f) => f.name === e.target.value);
+                          setFormData((prev) => {
+                            const calculatedHours = calculateLightHours(prev.courtStartTime, prev.courtEndTime, fac?.defaultLightStartTime || '');
+                            return {
+                              ...prev,
+                              facilityName: e.target.value,
+                              feeType: fac && !fac.allowChildRate ? '大人' : prev.feeType,
+                              lightStartTime: fac?.defaultLightStartTime || '',
+                              lightHours: calculatedHours,
+                            };
+                          });
+                        }}
+                      >
+                        {facilities.map((f) => <option key={f.id} value={f.name}>{f.name}</option>)}
+                      </select>
+                    </div>
+
+                    {/* コート利用時間 */}
+                    <div className="form-row">
+                      <div className="form-group">
+                        <label className="form-label">コート利用開始</label>
+                        <input
+                          type="time"
+                          className="form-input"
+                          required
+                          value={formData.courtStartTime}
+                          onChange={(e) => {
+                            const start = e.target.value;
+                            setFormData((prev) => {
+                              const calculatedHours = calculateLightHours(start, prev.courtEndTime, prev.lightStartTime);
+                              return { ...prev, courtStartTime: start, lightHours: calculatedHours };
+                            });
+                          }}
+                        />
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">コート利用終了</label>
+                        <input
+                          type="time"
+                          className="form-input"
+                          required
+                          value={formData.courtEndTime}
+                          onChange={(e) => {
+                            const end = e.target.value;
+                            setFormData((prev) => {
+                              const calculatedHours = calculateLightHours(prev.courtStartTime, end, prev.lightStartTime);
+                              return { ...prev, courtEndTime: end, lightHours: calculatedHours };
+                            });
+                          }}
+                        />
+                      </div>
+                    </div>
+
+                    {/* 照明利用開始時間 */}
+                    <div className="form-row">
+                      <div className="form-group">
+                        <label className="form-label">
+                          照明利用開始時間 (任意)
+                        </label>
+                        <input
+                          type="time"
+                          className="form-input"
+                          value={formData.lightStartTime}
+                          onChange={(e) => {
+                            const val = e.target.value;
+                            setFormData((prev) => {
+                              const calculatedHours = calculateLightHours(prev.courtStartTime, prev.courtEndTime, val);
+                              return { ...prev, lightStartTime: val, lightHours: calculatedHours };
+                            });
+                          }}
+                        />
+                        <p className="help-text" style={{ fontSize: '0.75rem', marginTop: '0.25rem', color: 'var(--color-text-muted)' }}>
+                          ※コート終了時間までの照明時間が自動計算されます
+                        </p>
+                      </div>
+                      <div className="form-group">
+                        <label className="form-label">
+                          照明利用時間 (時間単位)
+                          {selectedFacilityObj && selectedFacilityObj.lightRatePerHour > 0 && (
+                            <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginLeft: '0.5rem', fontWeight: 400 }}>
+                              ({selectedFacilityObj.lightRatePerHour.toLocaleString()}円/時)
+                            </span>
+                          )}
+                        </label>
+                        <input
+                          type="number"
+                          step="1"
+                          min="0"
+                          className="form-input"
+                          value={formData.lightHours}
+                          onChange={(e) => setFormData((prev) => ({ ...prev, lightHours: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
+                        />
+                      </div>
+                    </div>
+
+                    {/* メモ欄 */}
+                    <div className="form-group">
+                      <label className="form-label">メモ (コート番号など自由記入)</label>
+                      <input
+                        type="text"
+                        className="form-input"
+                        placeholder="例: コートA利用、雨天中断など"
+                        value={formData.memo}
+                        onChange={(e) => setFormData((prev) => ({ ...prev, memo: e.target.value }))}
+                      />
+                    </div>
+
+
+                    {/* 料金種別・支払方法（変更することが少ないので折りたたむ） */}
+                    <details className="sheet-details">
+                      <summary>
+                        料金種別・支払方法
+                        <span style={{ color: 'var(--color-text-muted)', fontWeight: 400, marginLeft: '0.5rem' }}>
+                          {(selectedFacilityObj && !selectedFacilityObj.allowChildRate ? '大人' : formData.feeType)}料金 / {formData.settlementStatus === '窓口精算' ? '窓口精算' : `立替（${formData.settlementStatus === '返金済' ? '返金済' : '未返金'}）`}
+                        </span>
+                      </summary>
+                      <div style={{ marginTop: '0.75rem' }}>
+                        {/* 料金種別 */}
+                        <div className="form-group">
+                          <label className="form-label">料金種別</label>
+                          <select
+                            className="form-select"
+                            value={formData.feeType}
+                            disabled={selectedFacilityObj ? !selectedFacilityObj.allowChildRate : false}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, feeType: e.target.value as FeeType }))}
+                          >
+                            <option value="大人">{getFeeTypeLabel('大人')}</option>
+                            {selectedFacilityObj?.allowChildRate && (
+                              <option value="子供">{getFeeTypeLabel('子供')}</option>
+                            )}
+                          </select>
+                          {selectedFacilityObj && !selectedFacilityObj.allowChildRate && (
+                            <p className="help-text">※選択した施設は大人料金のみ適用可能です。</p>
+                          )}
+                        </div>
+
+                        {/* 支払方法 / 返金ステータス */}
+                        <div className="form-group">
+                          <label className="form-label">支払方法 / 返金ステータス</label>
+                          <select
+                            className="form-select"
+                            value={formData.settlementStatus}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, settlementStatus: e.target.value as SettlementStatus }))}
+                          >
+                            <option value="未返金">立替払い（未返金）</option>
+                            <option value="返金済">立替払い（返金済）</option>
+                            <option value="窓口精算">窓口精算</option>
+                          </select>
+                          <p className="help-text">
+                            {formData.settlementStatus === '窓口精算'
+                              ? '※窓口精算の予約は、保護者別の立替・返金額集計から除外されます。'
+                              : '※立替払いの予約は、保護者別の立替・返金額集計の対象となります。'}
+                          </p>
+                        </div>
+
+                      </div>
+                    </details>
                   </div>
-                </div>
 
-                {/* メモ欄 */}
-                <div className="form-group">
-                  <label className="form-label">メモ (コート番号など自由記入)</label>
-                  <input
-                    type="text"
-                    className="form-input"
-                    placeholder="例: コートA利用、雨天中断など"
-                    value={formData.memo}
-                    onChange={(e) => setFormData((prev) => ({ ...prev, memo: e.target.value }))}
-                  />
-                </div>
-
-                <div style={{ display: 'flex', gap: '0.5rem', marginTop: '1rem' }}>
-                  <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
-                    {editingReservationId ? '更新する' : '登録する'}
-                  </button>
-                  <button type="button" className="btn btn-secondary" style={{ width: 'auto' }} onClick={() => setIsFormOpen(false)}>
-                    キャンセル
-                  </button>
-                </div>
-              </form>
+                  <div className="sheet-footer">
+                    <div className="fee-preview">
+                      {feePreview ? (
+                        <>
+                          <span>コート {feePreview.courtFee.toLocaleString()}円{feePreview.lightFee > 0 ? ` ＋ 照明 ${feePreview.lightFee.toLocaleString()}円` : ''}</span>
+                          <strong>合計 {feePreview.totalFee.toLocaleString()}円</strong>
+                        </>
+                      ) : (
+                        <span>施設を選ぶと金額が表示されます</span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: '0.5rem' }}>
+                      <button type="submit" className="btn btn-primary" style={{ flex: 1 }}>
+                        {editingReservationId ? '更新する' : '登録する'}
+                      </button>
+                      <button type="button" className="btn btn-secondary" style={{ width: 'auto' }} onClick={() => setIsFormOpen(false)}>
+                        キャンセル
+                      </button>
+                    </div>
+                  </div>
+                </form>
+              </div>
             )}
 
             {/* 当日の予約カードリスト */}
