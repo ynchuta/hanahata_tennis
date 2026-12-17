@@ -154,7 +154,7 @@ export default function Home() {
     twilightType: 'civil' as 'sunset' | 'civil' | 'nautical' | 'astronomical',
   });
 
-  const showToast = useCallback((message: string, duration = 3000, loading = false) => {
+  const showToast = useCallback((message: string, duration = 2200, loading = false) => {
     setToast({ message, show: true, loading });
     if (!loading && duration > 0) {
       setTimeout(() => setToast((prev) => ({ ...prev, show: false })), duration);
@@ -950,22 +950,6 @@ export default function Home() {
           </button>
         </div>
       )}
-
-      {/* タブナビゲーション */}
-      <nav className="tab-container">
-        <button className={`tab-btn ${activeTab === 'calendar' ? 'active' : ''}`} onClick={() => setActiveTab('calendar')}>
-          カレンダー
-        </button>
-        <button className={`tab-btn ${activeTab === 'ledger' ? 'active' : ''}`} onClick={() => setActiveTab('ledger')}>
-          会計管理
-        </button>
-        <button className={`tab-btn ${activeTab === 'report' ? 'active' : ''}`} onClick={() => setActiveTab('report')}>
-          レポート
-        </button>
-        <button className={`tab-btn ${activeTab === 'settings' ? 'active' : ''}`} onClick={() => setActiveTab('settings')}>
-          設定
-        </button>
-      </nav>
 
       {/* ─── カレンダータブ ─── */}
       {activeTab === 'calendar' && (
@@ -2668,6 +2652,29 @@ export default function Home() {
           </div>
         </section>
       )}
+
+      {/* タブナビゲーション（画面下部に固定） */}
+      <nav className="bottom-nav" aria-label="画面切り替え">
+        {([
+          ['calendar', '📅', 'カレンダー'],
+          ['ledger', '💰', '会計'],
+          ['report', '📊', 'レポート'],
+          ['settings', '⚙️', '設定'],
+        ] as const).map(([key, icon, label]) => (
+          <button
+            key={key}
+            className={`bottom-nav-btn ${activeTab === key ? 'active' : ''}`}
+            aria-current={activeTab === key ? 'page' : undefined}
+            onClick={() => {
+              setActiveTab(key);
+              window.scrollTo({ top: 0 });
+            }}
+          >
+            <span className="bottom-nav-icon" aria-hidden="true">{icon}</span>
+            <span>{label}</span>
+          </button>
+        ))}
+      </nav>
 
       {/* トースト通知 */}
       <div className={`toast ${toast.show ? 'show' : ''}`}>
