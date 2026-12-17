@@ -8,7 +8,8 @@ import { createMemoryStore } from '../src/lib/local/store';
 import { createBackup, parseBackup, shouldRemindBackup, BackupFormatError } from '../src/lib/local/backup';
 import { parseCsv } from '../src/lib/local/csv';
 import { importFromSheetsCsv, detectSheetKind, SheetsImportError } from '../src/lib/local/sheetsImport';
-import { normalizeDate } from '../src/lib/time';
+import { normalizeDate, formatDateJa, formatDateShort } from '../src/lib/time';
+import { summarizeMonth } from '../src/lib/report';
 
 const hibaru: Facility = {
   id: '1',
@@ -177,6 +178,9 @@ describe('テニス部ナイター費精算管理システム テストスイー
       assert.strictEqual(row.settlementStatus, '未返金');
       assert.strictEqual(row.reservations.length, 3);
 
+      const summary = summarizeMonth(await repo.getMonthlyReport('2026-06'));
+      assert.deepStrictEqual(summary, { refundTotal: 1300, unpaidTotal: 1300, unpaidPeople: 1, counterTotal: 1300, activeCount: 2 });
+
       const count = await repo.updateSettlementByReserverMonth('2026-06', '保護者A', '返金済');
       assert.strictEqual(count, 1);
       const [after] = await repo.getMonthlyReport('2026-06');
@@ -295,6 +299,8 @@ describe('テニス部ナイター費精算管理システム テストスイー
       assert.strictEqual(normalizeDate('2026/6/8'), '2026-06-08');
       assert.strictEqual(normalizeDate('2026-06-08T00:00:00Z'), '2026-06-08');
       assert.strictEqual(normalizeDate('abc'), null);
+      assert.strictEqual(formatDateJa('2026-12-17'), '12月17日(木)');
+      assert.strictEqual(formatDateShort('2026-06-08'), '6/8(月)');
     });
 
     test('ファイル名からシートを判定する', () => {
