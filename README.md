@@ -1,36 +1,53 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# テニス部ナイター費精算管理（端末保存版）
 
-## Getting Started
+テニスコート利用料・照明代の立替精算と、部の会計帳簿を管理するスマホ向け Web アプリです。
+このブランチは **データをサーバーに置かず、使っている端末（ブラウザ）の中だけに保存する版** です。
 
-First, run the development server:
+## 特徴
+
+- データは端末内（ブラウザの IndexedDB）に保存。サーバーやスプレッドシートには送りません
+- 担当者1人が1台の端末で使う想定。担当交代は「バックアップの書き出し → 読み込み」で引き継ぎます
+- 予約の料金は登録・編集した時点の単価で確定保存（後から施設の単価を変えても過去分は変わりません）
+- 旧版（Google スプレッドシート保存）のデータを CSV で取り込めます（スプレッドシートは読み取るだけ）
+
+## 画面
+
+| タブ | できること |
+| --- | --- |
+| カレンダー | 予約の登録・編集・キャンセル、日没（薄明）時刻の表示 |
+| 会計管理 | 収入・支出の記帳、日付順の残高計算 |
+| レポート | 月ごと・保護者ごとの立替額、一括返金チェック、LINE 共有用テキスト |
+| 設定 | バックアップ・引継ぎ、施設（単価）、保護者、会計分類、日没表示 |
+
+## バックアップと引継ぎ
+
+- 「設定 → データのバックアップ・引継ぎ → バックアップを書き出す」で全データを JSON ファイルとして保存します
+- データを変更したまま一度もバックアップしていない場合、または最後のバックアップから14日以上たって変更がある場合は、画面上部に催促が出ます
+- 次の担当者は自分の端末でアプリを開き、「バックアップを読み込む」でファイルを選ぶと引き継げます（読み込むと端末内のデータは置き換わります）
+- iPhone の Safari では、ホーム画面に追加せずに長期間使わないとブラウザがデータを消すことがあります。ホーム画面に追加して使い、定期的にバックアップしてください
+
+## 旧版（スプレッドシート）からの移行
+
+1. スプレッドシートを開き、シート（records / facilities / reservers / ledger / categories / settings）ごとに「ファイル → ダウンロード → カンマ区切り形式（.csv）」で保存
+2. アプリの「設定 → 旧版（Googleスプレッドシート）のデータを取り込む」で CSV をまとめて選択
+   - ファイル名にシート名が入っていれば自動で判定します（Google のダウンロード名「〇〇 - records.csv」のままで OK）
+   - 予約の金額は旧版の画面表示と同じく、施設の現在の単価で計算して取り込みます
+
+## 技術構成
+
+- Next.js 16（App Router）/ React 19 / TypeScript / Tailwind CSS 4
+- `src/app/page.tsx` … 画面
+- `src/lib/local/` … 端末保存（`store.ts` IndexedDB、`repository.ts` データ操作、`backup.ts` バックアップ、`sheetsImport.ts` CSV 取り込み）
+- `src/lib/calculator.ts` 料金計算 / `src/lib/report.ts` 月次集計 / `src/lib/ledger.ts` 残高計算
+- `src/app/api/sunset` … 日没時刻（sunrise-sunset.org の中継。利用者データは受け取りません）
+- 環境変数は不要です
+
+## 開発
 
 ```bash
-npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
+npm ci
+npm run dev    # http://localhost:3000
+npm test       # テスト（メモリ上で実行し、ファイルは書き換えません）
+npm run lint
+npm run build
 ```
-
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
-
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
-
-## Learn More
-
-To learn more about Next.js, take a look at the following resources:
-
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
-
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
-
-## Deploy on Vercel
-
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
