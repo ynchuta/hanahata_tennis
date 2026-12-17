@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
 import { Facility, Reservation, MonthlyReportRow, FeeType, SettlementStatus, LedgerRecord, LedgerCategory } from '@/types';
 
 
@@ -874,6 +874,46 @@ export default function Home() {
     });
   };
 
+  // 保護者をよく使う順に並べる（同数なら登録順）
+  const sortedReservers = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of reservations) {
+      if (r.status === 'cancelled') continue;
+      counts.set(r.reserverName, (counts.get(r.reserverName) ?? 0) + 1);
+    }
+    return reservers
+      .map((r, index) => ({ r, index, count: counts.get(r.name) ?? 0 }))
+      .sort((a, b) => b.count - a.count || a.index - b.index)
+      .map((x) => x.r);
+  }, [reservers, reservations]);
+
+  // 新規予約フォームを開く。施設は前回使ったもの、照明開始は施設の設定、保護者は前回またはよく使う人を初期値にする
+  const openNewReservationForm = () => {
+    setEditingReservationId(null);
+    setFormData((prev) => {
+      const facility = facilities.find((f) => f.name === prev.facilityName) ?? facilities[0];
+      const reserverName = reservers.some((r) => r.name === prev.reserverName)
+        ? prev.reserverName
+        : (sortedReservers[0]?.name ?? '');
+      const lightStartTime = facility?.defaultLightStartTime || '';
+      const courtStartTime = prev.courtStartTime || '18:00';
+      const courtEndTime = prev.courtEndTime || '20:00';
+      return {
+        facilityName: facility?.name ?? '',
+        reserverName,
+        courtStartTime,
+        courtEndTime,
+        lightStartTime,
+        lightHours: calculateLightHours(courtStartTime, courtEndTime, lightStartTime),
+        feeType: facility?.allowChildRate ? '子供' : '大人',
+        memo: '',
+        settlementStatus: '未返金',
+        status: 'active',
+      };
+    });
+    setIsFormOpen(true);
+  };
+
   const toggleAccordion = (key: string) => {
     setOpenAccordions((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -1227,22 +1267,7 @@ export default function Home() {
               <button
                 className="btn btn-primary"
                 style={{ width: 'auto', padding: '6px 14px', fontSize: '0.85rem' }}
-                onClick={() => {
-                  setEditingReservationId(null);
-                  setFormData({
-                    facilityName: facilities[0]?.name || '',
-                    reserverName: reservers[0]?.name || '',
-                    courtStartTime: '18:00',
-                    courtEndTime: '20:00',
-                    lightHours: 0,
-                    lightStartTime: '',
-                    feeType: facilities[0]?.allowChildRate ? '子供' : '大人',
-                    memo: '',
-                    settlementStatus: '未返金',
-                    status: 'active',
-                  });
-                  setIsFormOpen(true);
-                }}
+                onClick={openNewReservationForm}
               >
                 ＋ 予約を追加
               </button>
@@ -1290,7 +1315,7 @@ export default function Home() {
                   ) : (
                     <select className="form-select" required value={formData.reserverName} onChange={(e) => setFormData((prev) => ({ ...prev, reserverName: e.target.value }))}>
                       <option value="" disabled>保護者を選択してください</option>
-                      {reservers.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
+                      {sortedReservers.map((r) => <option key={r.id} value={r.name}>{r.name}</option>)}
                     </select>
                   )}
                 </div>
