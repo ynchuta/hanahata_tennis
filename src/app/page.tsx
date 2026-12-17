@@ -775,21 +775,6 @@ export default function Home() {
     return Math.max(0, Math.ceil(diffMin / 60)); // 1時間単位に切り上げ
   };
 
-  const handleFacilityChange = (name: string) => {
-    const facility = facilities.find((f) => f.name === name);
-    const defaultLightStart = facility?.defaultLightStartTime || '';
-    setFormData((prev) => {
-      const calculatedHours = calculateLightHours(prev.courtStartTime, prev.courtEndTime, defaultLightStart);
-      return {
-        ...prev,
-        facilityName: name,
-        feeType: (facility && facility.allowChildRate) ? '子供' : '大人',
-        lightStartTime: defaultLightStart,
-        lightHours: calculatedHours,
-      };
-    });
-  };
-
   const toggleAccordion = (key: string) => {
     setOpenAccordions((prev) => ({ ...prev, [key]: !prev[key] }));
   };
@@ -803,18 +788,7 @@ export default function Home() {
 
   const getReservationsForDate = (dateStr: string) => reservations.filter((r) => r.date === dateStr);
 
-  // 保護者名から苗字のみを抽出する（モバイル表示用）
-  const getLastName = (fullName: string) => {
-    if (!fullName) return '';
-    const parts = fullName.trim().split(/[\s　]+/);
-    if (parts.length > 1) {
-      return parts[0];
-    }
-    return fullName.length > 3 ? fullName.slice(0, 2) : fullName;
-  };
-
   const calendarDays = getDaysInMonth(currentDate);
-  const selectedDate = new Date(selectedDateStr + 'T00:00:00');
 
   // LINE共有用テキスト生成
   const generateLineShareText = (): string => {
@@ -864,8 +838,6 @@ export default function Home() {
   const currentDayReservations = getReservationsForDate(selectedDateStr);
   const selectedFacilityObj = facilities.find((f) => f.name === formData.facilityName);
 
-  // 照明利用時間の選択肢（0〜6時間, 1時間刻み）
-  const lightHoursOptions = Array.from({ length: 7 }, (_, i) => i);
 
   // 料金種別のラベル生成（施設に応じた単価も表示）
   const getFeeTypeLabel = (type: FeeType) => {
