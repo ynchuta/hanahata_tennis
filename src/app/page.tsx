@@ -1633,7 +1633,7 @@ export default function Home() {
                     ✏️ この予約を編集する
                   </button>
 
-                  <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '0.65rem' }}>
+                  <div style={{ display: 'grid', gridTemplateColumns: '1fr', gap: '0.65rem' }}>
                     <button
                       type="button"
                       className="btn btn-secondary"
@@ -1650,23 +1650,19 @@ export default function Home() {
                     >
                       {selectedReservationAction.status === 'cancelled' ? '↩️ 予約を復元' : '🚫 予約取消'}
                     </button>
-
+                  </div>
+                  {/* 削除は取り消せないため、他のボタンから離して配置 */}
+                  <div className="danger-zone">
                     <button
                       type="button"
-                      className="btn btn-secondary"
-                      style={{
-                        padding: '0.7rem 0.5rem',
-                        fontSize: '0.85rem',
-                        color: 'var(--color-accent)',
-                        borderColor: 'rgba(244, 63, 94, 0.4)',
-                      }}
+                      className="btn-delete-link"
                       onClick={() => {
                         const r = selectedReservationAction;
                         setSelectedReservationAction(null);
                         handleDeleteReservation(r.id);
                       }}
                     >
-                      🗑️ 削除する
+                      🗑️ この予約を削除する
                     </button>
                   </div>
                 </div>
@@ -2118,13 +2114,16 @@ export default function Home() {
                     <button
                       type="button"
                       className="btn btn-secondary"
-                      style={{
-                        color: 'var(--color-accent)',
-                        borderColor: 'rgba(244, 63, 94, 0.4)',
-                        background: 'rgba(244, 63, 94, 0.08)',
-                        padding: '0.8rem 1rem',
-                        fontSize: '0.95rem',
-                      }}
+                      style={{ padding: '0.65rem 1rem', marginTop: '0.25rem' }}
+                      onClick={() => setSelectedLedgerAction(null)}
+                    >
+                      キャンセル
+                    </button>
+                  </div>
+                  <div className="danger-zone">
+                    <button
+                      type="button"
+                      className="btn-delete-link"
                       onClick={() => {
                         const id = selectedLedgerAction.id;
                         setSelectedLedgerAction(null);
@@ -2132,14 +2131,6 @@ export default function Home() {
                       }}
                     >
                       🗑️ このデータを削除する
-                    </button>
-                    <button
-                      type="button"
-                      className="btn btn-secondary"
-                      style={{ padding: '0.65rem 1rem', marginTop: '0.25rem' }}
-                      onClick={() => setSelectedLedgerAction(null)}
-                    >
-                      キャンセル
                     </button>
                   </div>
                 </div>
@@ -2464,10 +2455,10 @@ export default function Home() {
                             {' | '}照明: {f.lightRatePerHour.toLocaleString()}円/h
                           </div>
                         </div>
-                        <div style={{ display: 'flex', gap: '0.5rem' }}>
+                        <div style={{ display: 'flex', gap: '1rem' }}>
                           <button
                             className="btn btn-secondary"
-                            style={{ width: 'auto', padding: '4px 10px', fontSize: '0.75rem' }}
+                            style={{ width: 'auto', padding: '8px 14px', fontSize: '0.8rem', minHeight: '40px' }}
                             onClick={() => {
                               setIsEditingFacility(true);
                               setIsFacilityFormOpen(true);
@@ -2483,8 +2474,7 @@ export default function Home() {
                             }}
                           >編集</button>
                           <button
-                            className="btn btn-secondary"
-                            style={{ width: 'auto', padding: '4px 10px', fontSize: '0.75rem', color: 'var(--color-accent)', borderColor: 'rgba(244,63,94,0.3)' }}
+                            className="btn-delete-sm"
                             onClick={() => handleDeleteFacility(f.id)}
                           >削除</button>
                         </div>
@@ -2516,8 +2506,7 @@ export default function Home() {
                       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                         <span style={{ fontWeight: 500 }}>{r.name}</span>
                         <button
-                          className="btn btn-secondary"
-                          style={{ width: 'auto', padding: '4px 10px', fontSize: '0.75rem', color: 'var(--color-accent)', borderColor: 'rgba(244,63,94,0.3)' }}
+                          className="btn-delete-sm"
                           onClick={() => handleDeleteReserver(r.id)}
                         >削除</button>
                       </div>
@@ -2552,8 +2541,7 @@ export default function Home() {
                     <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                       <span style={{ fontWeight: 500 }}>{cat}</span>
                       <button
-                        className="btn btn-secondary"
-                        style={{ width: 'auto', padding: '4px 10px', fontSize: '0.75rem', color: 'var(--color-accent)', borderColor: 'rgba(244,63,94,0.3)' }}
+                        className="btn-delete-sm"
                         onClick={() => handleDeleteCategory(cat)}
                       >削除</button>
                     </div>

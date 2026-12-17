@@ -1013,3 +1013,37 @@ input:checked + .slider:before {
   cursor: pointer;
   flex-shrink: 0;
 }
+
+/* ─── 削除ボタン（押し間違いを防ぐため大きめ・離して配置） ─── */
+.btn-delete-sm {
+  background: transparent;
+  color: var(--color-accent);
+  border: 1px solid rgba(244, 63, 94, 0.35);
+  border-radius: 0.6rem;
+  padding: 8px 14px;
+  min-height: 40px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+  margin-left: 0.75rem;
+}
+
+.danger-zone {
+  margin-top: 1.5rem;
+  padding-top: 1rem;
+  border-top: 1px dashed rgba(244, 63, 94, 0.25);
+  text-align: center;
+}
+
+.btn-delete-link {
+  background: transparent;
+  border: none;
+  color: var(--color-accent);
+  font-size: 0.85rem;
+  padding: 10px 16px;
+  min-height: 44px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
