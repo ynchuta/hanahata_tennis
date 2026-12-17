@@ -1120,15 +1120,17 @@ export default function Home() {
   // ログイン後のメイン画面
   return (
     <main className="container">
-      <header className="app-header" style={{ position: 'relative' }}>
+      <header className="app-header" style={{ justifyContent: 'space-between', alignItems: 'center', flexWrap: 'nowrap' }}>
+        <div style={{ display: 'flex', alignItems: 'baseline', gap: '0.6rem', minWidth: 0, flexWrap: 'wrap' }}>
+          <h1 className="app-title">Tennis Nighter</h1>
+          <p className="app-subtitle">テニス部ナイター費精算管理システム</p>
+        </div>
         <button
           className="btn btn-secondary"
           style={{
-            position: 'absolute',
-            top: '5px',
-            right: '0',
             width: 'auto',
-            padding: '4px 10px',
+            flexShrink: 0,
+            padding: '6px 12px',
             fontSize: '0.75rem',
             borderColor: 'rgba(255,255,255,0.15)',
             background: 'rgba(255,255,255,0.03)'
@@ -1137,8 +1139,6 @@ export default function Home() {
         >
           ログアウト
         </button>
-        <h1 className="app-title">Tennis Nighter</h1>
-        <p className="app-subtitle">テニス部ナイター費精算管理システム</p>
       </header>
 
 
