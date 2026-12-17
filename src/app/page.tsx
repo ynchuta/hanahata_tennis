@@ -43,11 +43,24 @@ async function fetchSunsetTimes(targetDates: string[], settings: SunsetSettings)
   return result;
 }
 
+const REMINDER_DISMISS_KEY = 'nighter_backup_reminder_dismissed_until';
+const REMINDER_DISMISS_DAYS = 3;
+
+function isStillDismissed(until: number | null): boolean {
+  return until !== null && until > Date.now();
+}
+
 export default function Home() {
   // 端末内データの読み込み状態
   const [isDataLoaded, setIsDataLoaded] = useState(false);
   const [storagePersisted, setStoragePersisted] = useState<boolean | null>(null);
   const [backupMeta, setBackupMeta] = useState<AppMeta>({});
+  // バックアップ催促を閉じた場合、この時刻まで表示しない（端末内に記録）
+  const [reminderDismissedUntil, setReminderDismissedUntil] = useState<number | null>(() => {
+    if (typeof window === 'undefined') return null;
+    const v = Number(window.localStorage.getItem(REMINDER_DISMISS_KEY));
+    return Number.isFinite(v) && v > 0 ? v : null;
+  });
 
   const [activeTab, setActiveTab] = useState<'calendar' | 'ledger' | 'report' | 'settings'>('calendar');
 
@@ -695,6 +708,13 @@ export default function Home() {
 
   /* ---------------- バックアップ・引継ぎ ---------------- */
 
+  const dismissBackupReminder = () => {
+    const until = Date.now() + REMINDER_DISMISS_DAYS * 24 * 60 * 60 * 1000;
+    window.localStorage.setItem(REMINDER_DISMISS_KEY, String(until));
+    setReminderDismissedUntil(until);
+    showToast(`${REMINDER_DISMISS_DAYS}日後にもう一度お知らせします`);
+  };
+
   // バックアップを書き出す（JSON ファイルを端末にダウンロード）
   const handleExportBackup = async () => {
     try {
@@ -927,7 +947,7 @@ export default function Home() {
     );
   }
 
-  const needsBackupReminder = shouldRemindBackup(backupMeta);
+  const needsBackupReminder = shouldRemindBackup(backupMeta) && !isStillDismissed(reminderDismissedUntil);
 
   return (
     <main className="container">
@@ -936,18 +956,14 @@ export default function Home() {
         <p className="app-subtitle">テニス部ナイター費精算管理システム</p>
       </header>
 
-      {/* バックアップの催促 */}
+      {/* バックアップの催促（小さな帯。閉じると3日間表示しない） */}
       {needsBackupReminder && (
-        <div className="card" style={{ borderColor: 'rgba(245, 158, 11, 0.5)', background: 'rgba(245, 158, 11, 0.08)', padding: '0.9rem 1rem' }}>
-          <p style={{ fontSize: '0.85rem', margin: 0, lineHeight: 1.5 }}>
-            {backupMeta.lastExportedAt
-              ? `最後のバックアップから${BACKUP_REMINDER_DAYS}日以上たっています。`
-              : 'まだバックアップを書き出していません。'}
-            データはこの端末の中にだけ保存されています。機種変更や端末の故障に備えて、バックアップを書き出してください。
-          </p>
-          <button className="btn btn-primary" style={{ marginTop: '0.75rem', padding: '8px 12px', fontSize: '0.85rem' }} onClick={handleExportBackup}>
-            今すぐバックアップを書き出す
-          </button>
+        <div className="backup-strip" role="status">
+          <span className="backup-strip-text">
+            💾 {backupMeta.lastExportedAt ? `最後のバックアップから${BACKUP_REMINDER_DAYS}日以上たっています` : 'まだバックアップがありません'}
+          </span>
+          <button className="backup-strip-btn" onClick={handleExportBackup}>書き出す</button>
+          <button className="backup-strip-close" aria-label="しばらく表示しない" onClick={dismissBackupReminder}>✕</button>
         </div>
       )}
 
