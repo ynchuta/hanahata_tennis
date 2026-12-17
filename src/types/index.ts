@@ -54,3 +54,19 @@ export interface LedgerCategory {
   createdAt: string;
 }
 
+
+export interface Reserver {
+  id: string;
+  name: string;
+  createdAt: string;
+}
+
+export type TwilightType = 'sunset' | 'civil' | 'nautical' | 'astronomical';
+
+export interface SunsetSettings {
+  showOnCalendar: boolean;
+  locationName: string;
+  latitude: number;
+  longitude: number;
+  twilightType: TwilightType;
+}
