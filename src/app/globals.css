@@ -1006,3 +1006,55 @@ input:checked + .slider:before {
   text-decoration: underline;
   text-underline-offset: 3px;
 }
+
+/* ─── 横並びの入力欄の高さを揃える ─── */
+.form-row-aligned {
+  align-items: start;
+}
+
+.form-row-aligned .form-label {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.form-row-aligned .help-text {
+  font-size: 0.72rem;
+  margin-top: 0.3rem;
+  line-height: 1.4;
+}
+
+/* ─── −／＋ で増減できる数値入力 ─── */
+.stepper {
+  display: grid;
+  grid-template-columns: 44px 1fr 44px;
+  gap: 0.35rem;
+}
+
+.stepper-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-color);
+  border-radius: 0.75rem;
+  color: var(--color-text-main);
+  font-size: 1.2rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.stepper-btn:active {
+  background: rgba(139, 92, 246, 0.25);
+}
+
+.stepper-input {
+  text-align: center;
+  padding-left: 0.25rem;
+  padding-right: 0.25rem;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+.stepper-input::-webkit-outer-spin-button,
+.stepper-input::-webkit-inner-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}

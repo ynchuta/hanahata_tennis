@@ -1391,12 +1391,10 @@ export default function Home() {
                       </div>
                     </div>
 
-                    {/* 照明利用開始時間 */}
-                    <div className="form-row">
+                    {/* 照明（左右で見出し・入力欄・補足の高さを揃える） */}
+                    <div className="form-row form-row-aligned">
                       <div className="form-group">
-                        <label className="form-label">
-                          照明利用開始時間 (任意)
-                        </label>
+                        <label className="form-label">照明開始（任意）</label>
                         <input
                           type="time"
                           className="form-input"
@@ -1409,27 +1407,39 @@ export default function Home() {
                             });
                           }}
                         />
-                        <p className="help-text" style={{ fontSize: '0.75rem', marginTop: '0.25rem', color: 'var(--color-text-muted)' }}>
-                          ※コート終了時間までの照明時間が自動計算されます
-                        </p>
+                        <p className="help-text">入れるとコート終了までの照明時間を自動計算</p>
                       </div>
                       <div className="form-group">
-                        <label className="form-label">
-                          照明利用時間 (時間単位)
-                          {selectedFacilityObj && selectedFacilityObj.lightRatePerHour > 0 && (
-                            <span style={{ fontSize: '0.8rem', color: 'var(--color-text-muted)', marginLeft: '0.5rem', fontWeight: 400 }}>
-                              ({selectedFacilityObj.lightRatePerHour.toLocaleString()}円/時)
-                            </span>
-                          )}
-                        </label>
-                        <input
-                          type="number"
-                          step="1"
-                          min="0"
-                          className="form-input"
-                          value={formData.lightHours}
-                          onChange={(e) => setFormData((prev) => ({ ...prev, lightHours: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
-                        />
+                        <label className="form-label">照明時間</label>
+                        <div className="stepper">
+                          <button
+                            type="button"
+                            className="stepper-btn"
+                            aria-label="照明時間を1時間減らす"
+                            onClick={() => setFormData((prev) => ({ ...prev, lightHours: Math.max(0, (Number(prev.lightHours) || 0) - 1) }))}
+                          >−</button>
+                          <input
+                            type="number"
+                            inputMode="numeric"
+                            min="0"
+                            step="1"
+                            className="form-input stepper-input"
+                            placeholder="0"
+                            aria-label="照明時間（時間）"
+                            value={formData.lightHours ? formData.lightHours : ''}
+                            onFocus={(e) => e.target.select()}
+                            onChange={(e) => setFormData((prev) => ({ ...prev, lightHours: Math.max(0, parseInt(e.target.value, 10) || 0) }))}
+                          />
+                          <button
+                            type="button"
+                            className="stepper-btn"
+                            aria-label="照明時間を1時間増やす"
+                            onClick={() => setFormData((prev) => ({ ...prev, lightHours: (Number(prev.lightHours) || 0) + 1 }))}
+                          >＋</button>
+                        </div>
+                        <p className="help-text">
+                          時間単位{selectedFacilityObj && selectedFacilityObj.lightRatePerHour > 0 ? `・1時間 ${selectedFacilityObj.lightRatePerHour.toLocaleString()}円` : ''}
+                        </p>
                       </div>
                     </div>
 
@@ -2522,18 +2532,18 @@ export default function Home() {
                 <div className="form-row">
                   <div className="form-group">
                     <label className="form-label">大人料金 (1時間)</label>
-                    <input type="number" className="form-input" required min="0" value={facilityForm.adultRatePerHour} onChange={(e) => setFacilityForm((prev) => ({ ...prev, adultRatePerHour: Number(e.target.value) }))} />
+                    <input type="number" className="form-input" required min="0" inputMode="numeric" placeholder="0" onFocus={(e) => e.target.select()} value={facilityForm.adultRatePerHour || ''} onChange={(e) => setFacilityForm((prev) => ({ ...prev, adultRatePerHour: Number(e.target.value) }))} />
                   </div>
                   <div className="form-group">
                     <label className="form-label">子供料金 (1時間)</label>
-                    <input type="number" className="form-input" required min="0" disabled={!facilityForm.allowChildRate} value={facilityForm.allowChildRate ? facilityForm.childRatePerHour : facilityForm.adultRatePerHour} onChange={(e) => setFacilityForm((prev) => ({ ...prev, childRatePerHour: Number(e.target.value) }))} />
+                    <input type="number" className="form-input" required min="0" disabled={!facilityForm.allowChildRate} inputMode="numeric" placeholder="0" onFocus={(e) => e.target.select()} value={(facilityForm.allowChildRate ? facilityForm.childRatePerHour : facilityForm.adultRatePerHour) || ''} onChange={(e) => setFacilityForm((prev) => ({ ...prev, childRatePerHour: Number(e.target.value) }))} />
                   </div>
                 </div>
 
                 <div className="form-row">
                   <div className="form-group">
                     <label className="form-label">照明料金 (1時間)</label>
-                    <input type="number" className="form-input" required min="0" value={facilityForm.lightRatePerHour} onChange={(e) => setFacilityForm((prev) => ({ ...prev, lightRatePerHour: Number(e.target.value) }))} />
+                    <input type="number" className="form-input" required min="0" inputMode="numeric" placeholder="0" onFocus={(e) => e.target.select()} value={facilityForm.lightRatePerHour || ''} onChange={(e) => setFacilityForm((prev) => ({ ...prev, lightRatePerHour: Number(e.target.value) }))} />
                   </div>
                   <div className="form-group">
                     <label className="form-label">デフォルト照明利用開始時間</label>
